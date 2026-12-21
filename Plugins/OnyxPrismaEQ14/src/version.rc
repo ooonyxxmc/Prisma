@@ -1,0 +1,25 @@
+1 VERSIONINFO
+FILEVERSION 1,6,4,0
+PRODUCTVERSION 1,6,4,0
+FILEOS 0x40004
+FILETYPE 2
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "041604B0"
+  BEGIN
+   VALUE "CompanyName", "OnyxMC"
+   VALUE "LegalCopyright", "Prisma, desenvolvido por OnyxMC. GPL-3.0"
+   VALUE "ProductName", "Prisma EQ"
+   VALUE "FileDescription", "Prisma EQ"
+   VALUE "InternalName", "OnyxPrismaEQ14"
+   VALUE "OriginalFilename", "OnyxPrismaEQ14.vst3"
+   VALUE "ProductVersion", "1.6.4"
+   VALUE "FileVersion", "1.6.4"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x0416, 1200
+ END
+END

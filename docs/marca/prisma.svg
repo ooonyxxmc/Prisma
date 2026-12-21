@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260" role="img" aria-label="Prisma · Audio Plugins · Developed by OnyxMC">
+  <defs>
+    <linearGradient id="raio" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b98cff"/>
+      <stop offset="1" stop-color="#5aa9ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="260" rx="14" fill="#151517"/>
+  <g transform="translate(320 92)" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M0 -62 L56 36 L-56 36 Z" stroke="#f2f2f4" stroke-width="5"/>
+    <path d="M0 -58 L0 2" stroke="url(#raio)" stroke-width="4"/>
+    <path d="M0 2 L-50 33" stroke="#b98cff" stroke-width="4"/>
+    <path d="M0 2 L50 33" stroke="#5aa9ff" stroke-width="4"/>
+  </g>
+  <text x="320" y="182" text-anchor="middle" fill="#f2f2f4" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="34" font-weight="700" letter-spacing="12">PRISMA</text>
+  <text x="320" y="212" text-anchor="middle" fill="#a9a9b2" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" letter-spacing="2">AUDIO PLUGINS</text>
+  <text x="320" y="238" text-anchor="middle" fill="#d8d8de" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14">Developed by OnyxMC</text>
+</svg>

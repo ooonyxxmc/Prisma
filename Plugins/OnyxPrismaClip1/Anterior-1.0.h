@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <vector>
+#include <atomic>
+#include <array>
+#include <cstdint>
+namespace ox {
+#ifdef CLIP_ONLY
+constexpr bool solo=true;
+#else
+constexpr bool solo=false;
+#endif
+constexpr auto title=solo?"Onyx Prisma Clip 1":"Onyx Prisma Limit 1";
+constexpr const char* curves[]={"Silk","Classic","Warm","Sine","Edge","Hard","Custom","Tape"};
+constexpr float headroom[]={.64f,.43f,.32f,.22f,.11f,0.f,.8f,.64f};
+inline float room(float threshold,int mode){return std::min(1.f-threshold,threshold*headroom[mode]);}
+// Monotone cubic knee. Heights are percentages of available headroom.
+struct Knots {
+ float y[4],m[4];
+ Knots(float a=25,float b=45,float c=60){
+ y[0]=0;y[1]=std::clamp(a*.01f,0.f,.41666f);y[2]=std::clamp(b*.01f,y[1],.83333f);y[3]=std::clamp(c*.01f,y[2],1.f);
+ m[0]=std::min(1.25f,9*y[1]);m[3]=0;
+ for(int i=1;i<3;i++){float l=y[i]-y[i-1],r=y[i+1]-y[i];m[i]=6*l*r/(l+r+1.e-12f);}
+ }
+ float map(float u)const{
+ if(u>=1)return y[3];
+ int i=int(u*3);float t=u*3-i;
+ return y[i]+(y[i+1]-y[i])*t*t*(3-2*t)+t*(1-t)*((1-t)*m[i]-t*m[i+1])/3;
+ }
+};
+inline float shape(float x,float threshold,int mode,const Knots& knots=Knots()){
+ float a=std::abs(x);if(a<=threshold)return x;
+ float h=room(threshold,mode);
+ if(h<.00001f)return std::copysign(threshold,x);
+ float u=(a-threshold)/h,t=1;
+ switch(mode){
+ case 7:{
+ // Gentle onset: fifth-order departure from linear, asymptotic ceiling.
+ float z=std::min(100.f,u);t=z/std::sqrt(std::sqrt(1+z*z*z*z));break;}
+ case 6:t=knots.map(u*.8f);break;
+ case 0:t=u/std::sqrt(1+u*u);break;
+ case 1:t=std::tanh(u);break;
+ case 2:t=1-std::exp(-u);break;
+ case 3:t=std::sin(std::min(1.57079633f,u));break;
+ case 4:t=u>=1.5f?1:u-(4.f/27)*u*u*u;break;
+ }
+ return std::copysign(threshold+h*t,x);
+}
+
+enum {Boost,Ceil,Look,Atk,Rel,Clip,Drive,Threshold,TP,OS,Style,Curve,Protect,Up,Dither,NodeA,NodeB,NodeC,Wet,Hardness,Route,LinkA,LinkR,Emphasis,TargetLU,N};
+struct Spec{const char* name;float min,max,init,step;};
+constexpr Spec spec[]={{"Gain",-24,36,0,.1},{"Output",-18,0,0,.1},{"Lookahead",0,10,1,.1},{"Attack",0,10,1,.1},{"Release",5,600,120,1},{"Soft Clip",0,1,solo?1.f:0.f,1},{"Drive",0,24,0,.1},{"Threshold",-36,0,-3,.1},{"True Peak",0,1,1,1},{"Oversampling",0,2,2,1},{"Style",0,7,0,1},{"Curve",0,7,7,1},{"Protect",0,100,75,1},{"Upward",0,12,0,.1},{"Dither",0,3,0,1},{"Node A",0,41,25,1},{"Node B",0,83,45,1},{"Node C",0,100,60,1},{"Mix",0,100,100,1},{"Hardness",0,100,0,1},{"Channels",0,3,0,1},{"Peak link",0,100,100,1},{"Release link",0,100,100,1},{"Transient",0,100,0,1},{"LUFS target",-24,-5,-12,.5}};
+constexpr const char* routing[]={"Stereo","M + S","Mid","Side"};
+constexpr const char* styles[]={"Clean","Punch","Smooth","Fast","Dense","Adaptive","Bass","Open"};
+constexpr const char* depths[]={"Off","16 bit","20 bit","24 bit"};
+inline float amp(float d){return std::pow(10.f,.05f*d);}
+inline float db(float x){return 20*std::log10(std::max(1.e-6f,x));}
+struct Frame{float l=0,r=0;float peak()const{return std::max(std::abs(l),std::abs(r));}
+Frame operator*(float v)const{return {l*v,r*v};}Frame operator+(Frame v)const{return {l+v.l,r+v.r};}};
+struct Filter{
+ double b0,b1,b2,a1,a2,z[2][2]={};
+ void init(double fs,bool shelf){
+ double f=shelf?1681.974450955533:38.13547087602444,q=shelf?.7071752369554196:.5003270373238773;
+ double k=tan(3.14159265358979*f/fs),h=pow(10.,3.999843853973347/20),m=pow(h,.4996667741545416),d=1+k/q+k*k;
+ a1=2*(k*k-1)/d;a2=(1-k/q+k*k)/d;
+ if(shelf){b0=(h+m*k/q+k*k)/d;b1=2*(k*k-h)/d;b2=(h-m*k/q+k*k)/d;}else{b0=b2=1;b1=-2;}
+ }
+ double run(double x,int c){double y=b0*x+z[c][0];z[c][0]=b1*x-a1*y+z[c][1];z[c][1]=b2*x-a2*y;return y;}
+};
+struct Loud{
+ Filter high,hp;double acc=0,blocks[30]={},sum=0,hist[1000]={};uint64_t bins[1000]={},total=0;
+ int len=4800,n=0,pos=0,used=0;float moment=-120,shortL=-120,integrated=-120;
+ void init(float sr){*this=Loud{};len=std::max(1,int(sr*.1f+.5f));high.init(sr,true);hp.init(sr,false);}
+ static float lu(double p){return float(-.691+10*log10(std::max(1.e-12,p)));}
+ void tick(Frame x,bool stereo){
+ double a=hp.run(high.run(x.l,0),0),b=stereo?hp.run(high.run(x.r,1),1):0;
+ acc+=a*a+b*b;if(++n<len)return;
+ blocks[pos]=acc/n;pos=(pos+1)%30;n=0;acc=0;used=std::min(30,used+1);double e=0;
+ for(int i=1;i<=used;i++){e+=blocks[(pos+30-i)%30];if(i==4)moment=lu(e*.25);}
+ if(used==30)shortL=lu(e/30);
+ if(used<4||moment< -70)return;
+ int idx=std::clamp(int((moment+70)*10),0,999);double val=pow(10.,(moment+.691)/10.);
+ sum+=val;total++;bins[idx]++;hist[idx]+=val;
+ int start=std::max(0,int((lu(sum/total)+60)*10+.5));double power=0;uint64_t count=0;
+ for(int j=start;j<1000;j++){power+=hist[j];count+=bins[j];}
+ if(count)integrated=lu(power/count);
+ }
+};
+// Windowed sinc interpolation. Phase zero is the original sample delayed by 12.
+struct Bank{
+ float h[4][25]={};
+ void init(){for(int p=0;p<4;p++){double s=0;for(int i=0;i<=24;i++){
+ double x=i-12+p*.25,z=x*3.141592653589793;
+ h[p][i]=std::abs(x)>12?0:std::abs(x)<1e-9?1:sin(z)/z*(.42+.5*cos(z/12)+.08*cos(z/6));s+=h[p][i];}
+ for(auto& a:h[p])a/=s;}}
+};
+struct History{
+ Frame data[32]={};int i=0;
+ void push(Frame x){i=(i+1)&31;data[i]=x;}
+ Frame get(int d)const{return data[(i-d)&31];}
+ Frame fir(const Bank& b,int p,bool rev=false)const{if(!p)return get(12);Frame x;for(int j=0;j<25;j++)x=x+get(j)*b.h[p][rev?24-j:j];return x;}
+ float truePeak(const Bank& b)const{float a=0;for(int j=0;j<4;j++)a=std::max(a,fir(b,j).peak());return a;}
+};
+struct Queue {
+ struct Entry{int64_t time;float value;};std::vector<Entry> q;int front=0,end=0;int64_t time=0;
+ void init(int n){q.resize(n+4);front=end=0;time=0;}
+ float push(float x,int span){int n=int(q.size());while(front!=end&&q[front].time<time-span)front=(front+1)%n;
+ while(front!=end){int k=end?end-1:n-1;if(q[k].value>x)break;end=k;}
+ q[end]={time++,x};end=(end+1)%n;return q[front].value;}
+};
+struct Bar{std::atomic<float> in{0},out{0},gr{0};};
+struct Meter{
+ std::atomic<float> driven{0},bent{0};Bar bars[800];std::atomic<int> head{0};std::atomic<float> l{0},r{0},tp{0},gr{0},clip{0},m{-120},s{-120},i{-120};
+ std::atomic<int> audition{0},learn{0};
+ std::atomic<float> seconds{0},measured{-120},matchDb{0};
+ std::atomic<bool> reset{false},delta{false};
+};
+struct Engine {
+ Bank bank;History input,down[4],before,after;Queue maxima,guard,sideQ[2];Loud loud,source,probe;
+ int elapsed=0;
+ float smoothWet=1,smoothDry=1,wet=1,hard=0,emph=0,fast=0,slow=0,sideGain[2]={1,1},link=1,matchDb=0,matchWet=0,matchDry=0;
+ void stopListening(){meter.delta=false;meter.audition=0;monitor=matchWet=matchDry=0;}Meter meter;
+ std::vector<Frame> linear,delay;std::vector<float> aligned;int posIn=0;int w=0,D=0,latency=0,os=0;float sr=48000,gain=1,safe=1,inputGain=1,drive=1,clipMix=0,soft=.55f;
+ float pre=0,post=0,weights[8]={};int samples=0;float pkL=0,pkR=0,pkTP=0,pkIn=0,red=0,clipped=0;bool first=true,wasLocked=false;
+ std::vector<Frame> reference;int refpos=0,hold=0;
+ float tapeGain=1,colour[2]={},tone[2]={};
+ // Tape-inspired colour. Only the nonlinear residual goes through the two filters.
+ float tape(float x,int ch,float filter,float threshold){
+ float z=x/threshold;
+ float residual=.022f*threshold*(std::tanh(.88f*z)/.88f-z);
+ colour[ch]+=filter*(residual-colour[ch]);tone[ch]+=filter*(colour[ch]-tone[ch]);
+ return shape(x+tone[ch],threshold,7);
+ }
+ float envelope=0,upEnv=0,upGain=1,protection=0,monitor=0,sustain=0,bass=0;
+ float nodes[3]={25,45,60};
+ uint32_t seed=0x384916d1u;
+ float random01(){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return (seed>>8)*(1.f/16777216.f);}
+ float quant(float x,int bits,float ceiling){
+ float scale=float(1u<<(bits-1)),cap=std::min(scale-1,std::floor(ceiling*scale));
+ double n1=random01(),n2=random01();
+ return float(std::clamp(std::round(double(x)*scale+n1-n2),-double(cap),double(cap))/scale);
+ }
+ void init(float fs){
+ sr=fs;elapsed=0;smoothWet=smoothDry=1;wasLocked=false;meter.l=meter.r=meter.gr=0;meter.head=0;for(auto& bar:meter.bars)bar.in=bar.out=bar.gr=0;meter.learn=0;meter.seconds=0;meter.measured=-120;
+ sideGain[0]=sideGain[1]=1;link=1;emph=fast=slow=matchDb=0;stopListening();source.init(sr);probe.init(sr);D=int(std::ceil(fs*.010));latency=solo?24:D+24+28;
+ tapeGain=1;colour[0]=colour[1]=tone[0]=tone[1]=0;reference.assign(latency,{});refpos=hold=0;envelope=upEnv=monitor=sustain=bass=0;upGain=1;
+ delay.assign(4*(D+1),{});if(!solo)linear.assign(delay.size(),{});aligned.assign(D+40,0);posIn=0;maxima.init(4*D);for(auto& q:sideQ)q.init(4*D);guard.init(40);loud.init(sr);bank.init();input=before=after={};for(auto& b:down)b={};
+ pre=post=0;meter.driven=meter.bent=meter.clip=0;gain=safe=1;first=true;os=w=samples=0;pkL=pkR=pkTP=pkIn=red=clipped=0;meter.reset=true;
+ }
+ void process(float* l,float* r,int n,const float* v){
+ int f=1<<int(v[OS]),style=int(v[Style]);bool tp=v[TP]>.5f;
+ if(f!=os){os=f;maxima.init(4*D);for(auto& q:sideQ)q.init(4*D);}
+ float ceiling=amp(v[Ceil]),target=amp(v[Boost]),drv=amp(v[Drive]),amount=amp(v[Threshold]);
+ const bool locked=v[LinkA]==100&&v[LinkR]==100&&link>.9999f;
+ int length=D*f,ahead=std::min(length,int(.001f*sr*f*v[Look]+.5f));
+ float attack=1-std::exp(-1000/(sr*f*std::max(.01f,v[Atk])*(style==1?1.6f:style==2?.65f:1.f)));
+ float release=1-std::exp(-1000/(sr*f*v[Rel])*(style==1?1.6f:style==2?.62f:1.f));
+ float speed=1-std::exp(-300/sr),returnSpeed=1-std::exp(-15/sr);
+ int bits[]={0,16,20,24};int depth=bits[int(v[Dither])];
+ const bool listen=meter.delta.load();
+ int compare=listen?0:meter.audition.load();
+ int route=r?int(v[Route]):0;
+ float relLink=.01f*v[LinkR],attLink=.01f*v[LinkA];
+ float blendRate=1-std::exp(-20.f/sr);
+ if(!solo&&meter.learn.load()==1){probe.init(sr);elapsed=0;meter.seconds=0;meter.learn=2;}
+ if(!solo&&source.shortL> -65&&loud.shortL> -65)matchDb=std::clamp(source.shortL-loud.shortL,-18.f,18.f);
+ float wetTrim=amp(std::min(0.f,matchDb)),dryTrim=amp(std::min(0.f,-matchDb));meter.matchDb=matchDb;
+ 
+ float relax=std::exp(-1.f/(sr*.115f)),envFast=1-std::exp(-500/sr),envSlow=1-std::exp(-12/sr);
+ float inv=1.f/(sr*f),smoothSustain=1-std::exp(-25*inv),low=1-std::exp(-754*inv);
+ float colourLP=1-std::exp(-28274.334f/(sr*f));float tapeRelease=1-std::exp(-120.f/sr);int mode=int(v[Curve]);if(first){wet=.01f*v[Wet];hard=.01f*v[Hardness];link=attLink;protection=v[Protect]*.01f;for(int k=0;k<3;k++)nodes[k]=v[NodeA+k];for(int c=0;c<8;c++)weights[c]=c==mode;inputGain=target;clipMix=v[Clip];drive=drv;soft=amount;first=false;}
+ if(meter.reset.exchange(false)){source.init(sr);matchDb=0;loud.init(sr);pkTP=0;meter.tp=0;meter.m=meter.s=meter.i=-120;}
+ for(int j=0;j<n;j++){
+ inputGain+=speed*(target-inputGain);drive+=speed*(drv-drive);soft+=speed*(amount-soft);clipMix+=speed*(v[Clip]-clipMix);if(std::abs(v[Clip]-clipMix)<.00001f)clipMix=v[Clip];
+ Frame raw={l[j],r?r[j]:l[j]};input.push(raw);Frame dry=reference[refpos];reference[refpos]=raw;refpos=(refpos+1)%latency;
+ for(int k=0;k<3;k++)nodes[k]+=speed*(v[NodeA+k]-nodes[k]);
+ Knots knots(nodes[0],nodes[1],nodes[2]);
+ protection+=speed*(.01f*v[Protect]-protection);
+ wet+=speed*(v[Wet]*.01f-wet);hard+=speed*(v[Hardness]*.01f-hard);
+ if(std::abs(wet-.01f*v[Wet])<.00001f)wet=.01f*v[Wet];
+ auto encode=[route](Frame z){return route?Frame{.5f*(z.l+z.r),.5f*(z.l-z.r)}:z;};
+ auto selected=[route](Frame z){return route==2?std::abs(z.l):route==3?std::abs(z.r):z.peak();};
+ float incomingPeak=selected(encode(raw))*drive;
+ if(incomingPeak>=envelope){envelope=incomingPeak;hold=int(sr*.014f);}
+ else if(hold>0)--hold;
+ else envelope=std::max(incomingPeak,envelope*relax);
+ // Linked peak control reduces sustained waveform flattening. The nonlinear stage still catches transients.
+ float preGain=1-protection*std::max(0.f,1-soft/std::max(soft,envelope));
+ 
+ for(int c=0;c<8;c++){float targetWeight=c==mode;weights[c]+=speed*(targetWeight-weights[c]);if(std::abs(targetWeight-weights[c])<.00001f)weights[c]=targetWeight;}
+ // Compress excess level in dB, softening the gain movement ahead of the delayed audio.
+ float tapeWanted=weights[7]>0&&clipMix>0&&envelope>soft?std::pow(soft/std::max(soft,envelope),protection):preGain;
+ tapeGain+=(tapeWanted-tapeGain)*(tapeWanted<tapeGain?.32f:tapeRelease);
+ Frame mixed;float incoming=0;
+ for(int k=0;k<f;k++){
+ int p=k*4/f;Frame x=input.fir(bank,p);
+ int stride=4/f;Frame original=x;
+ if(clipMix>0){
+ Frame domain=encode(x);Frame boosted=domain*drive,shaped; Frame gentle=boosted*preGain;
+ if(weights[7]>0){
+   shaped=Frame{tape(boosted.l*tapeGain,0,colourLP,soft),tape(boosted.r*tapeGain,1,colourLP,soft)}*weights[7];
+ }else{colour[0]=colour[1]=tone[0]=tone[1]=0;}
+ for(int c=0;c<7;c++)if(weights[c]>0){shaped=shaped+Frame{shape(gentle.l,soft,c,knots),shape(gentle.r,soft,c,knots)}*weights[c];}
+ if(hard>0){
+   Frame straight={std::clamp(gentle.l,-soft,soft),std::clamp(gentle.r,-soft,soft)};
+   shaped=shaped*(1-hard)+straight*hard;
+ }
+ float px=selected(boosted);
+ pre=std::max(pre,px);
+ if(px>1.e-5f)clipped=std::max(clipped,clipMix*(1-selected(shaped)/px));
+ float mix=wet*clipMix;
+ Frame processed=domain*(1-mix)+shaped*mix;
+ if(route==2)processed.r=domain.r;
+ if(route==3)processed.l=domain.l;
+ post=std::max(post,selected(processed));
+ x=route?Frame{processed.l+processed.r,processed.l-processed.r}:processed;
+ }else{pre=std::max(pre,x.peak()*drive);post=std::max(post,x.peak());}
+ if(solo){
+   // Only reconstruct the nonlinear residual. The dry path remains sample exact.
+   x=Frame{x.l-original.l,x.r-original.r};
+   for(int u=0;u<stride;u++)down[p+u].push(x);
+   mixed=mixed+down[p].fir(bank,p,true)*(1.f/f);continue;
+ }
+ if(k==0){
+ float e=x.peak();
+ fast+=(e-fast)*(e>fast?envFast:envSlow*4);
+ slow+=(e-slow)*(e>slow?envSlow*2:envSlow);
+ float onset=std::clamp((fast-slow)/(fast+.0005f),0.f,1.f);
+ emph+=envFast*(v[Emphasis]*.01f*onset-emph);
+ upEnv+=(e-upEnv)*(e>upEnv?envFast:envSlow);
+ if(v[Up]>0){float level=db(upEnv),quiet=std::clamp((-18-level)/24.f,0.f,1.f)*std::clamp((level+70)/15.f,0.f,1.f);
+ float desired=amp(v[Up]*quiet);
+ upGain+=(desired-upGain)*(desired<upGain?envFast:envSlow);}else upGain+=envSlow*(1-upGain);
+ }
+ x=x*(inputGain*upGain*(1+.41254f*emph));
+ incoming=std::max(incoming,x.peak());
+ for(int u=0;u<stride;u++){delay[w+u]=x;linear[w+u]=original;}
+ int size=int(delay.size()),read=(w+size-4*D)%size;Frame now=delay[read];w=(w+stride)%size;
+ Frame aheadFrame=delay[(read+ahead*stride)%size];
+ float future=maxima.push(aheadFrame.peak(),ahead);
+ float independent[2]={future,future};
+ if(!locked){independent[0]=sideQ[0].push(std::abs(aheadFrame.l),ahead);independent[1]=sideQ[1].push(std::abs(aheadFrame.r),ahead);}
+ else if(!wasLocked){for(auto& q:sideQ){q.front=q.end=0;}}
+ wasLocked=locked;
+ float wanted=ceiling/std::max(ceiling,future);
+ float att=attack,rec=release;
+ sustain+=smoothSustain*(1-wanted-sustain);
+ bass+=low*(.5f*(now.l+now.r)-bass);
+ switch(style){
+ case 3:att*=1.9f;rec*=2.4f;break;
+ case 4:att*=1.4f;rec*=.82f/(1+3*sustain);break;
+ case 5:rec*=std::clamp(2.3f-5*sustain,.45f,2.3f);att*=1+.6f*sustain;break;
+ case 6:rec/=1+5*std::min(1.f,std::abs(bass)/ceiling);att*=.85f;break;
+ case 7:att*=.48f;rec*=1.15f+std::min(1.f,std::abs(wanted-gain)*5);break;
+ }
+ bool reducing=wanted<gain;
+ gain+=(wanted-gain)*std::min(1.f,reducing?att:rec);
+ gain=std::min(gain,ceiling/std::max(ceiling,now.peak()));
+ link+=std::min(1.f,inv*900)*((reducing?attLink:relLink)-link);
+ Frame limited=now;
+ if(locked){sideGain[0]=sideGain[1]=gain;limited=now*gain;red=std::max(red,1-gain);}
+ else for(int c=0;c<2;c++){
+   float g=ceiling/std::max(ceiling,independent[c]);
+   auto& eg=sideGain[c];eg+=(g-eg)*std::min(1.f,g<eg?att:rec);
+   float& sample=c?limited.r:limited.l;
+   eg=std::min(eg,ceiling/std::max(ceiling,std::abs(sample)));
+   float actual=link*gain+(1-link)*eg;
+   red=std::max(red,1-actual);sample*=actual;
+ }
+ // Process only the difference through the decimator to preserve unaltered treble.
+ limited=Frame{limited.l-linear[read].l,limited.r-linear[read].r};
+ for(int u=0;u<stride;u++)down[p+u].push(limited);mixed=mixed+down[p].fir(bank,p,true)*(1.f/f);
+ }
+ if(!solo)mixed=reference[(refpos+27)%latency]+mixed;Frame out=solo?dry+mixed:mixed; if(solo&&clipMix==1&&wet==1&&route==0){float cap=soft;for(int c=0;c<8;c++)cap+=room(soft,c)*(1-hard)*weights[c]*(c==6?knots.y[3]:1.f);out.l=std::clamp(out.l,-cap,cap);out.r=std::clamp(out.r,-cap,cap);} if(!solo){
+ pkIn=std::max(pkIn,aligned[posIn]);aligned[posIn]=incoming;posIn=(posIn+1)%int(aligned.size());before.push(mixed);
+ float mx=guard.push(tp?before.truePeak(bank):before.get(12).peak(),32);
+ float cap=tp?ceiling*.96050f:ceiling;
+ float need=cap/std::max(cap,mx);safe=std::min(need,safe+returnSpeed*(1-safe));
+ out=before.get(28)*safe;
+ float trim=cap/std::max(cap,out.peak());out=out*trim;red=std::max(red,1-safe*trim);
+ }
+ if(!solo&&depth){out.l=quant(out.l,depth,ceiling);out.r=quant(out.r,depth,ceiling);}
+ if(!solo){after.push(out);pkTP=std::max(pkTP,after.truePeak(bank));loud.tick(out,r!=nullptr);}
+ if(!solo){
+ source.tick(dry,r!=nullptr);
+ if(meter.learn.load(std::memory_order_relaxed)==2){
+   probe.tick(out,r!=nullptr);++elapsed;
+   if(elapsed>=int(sr*5)){meter.measured=probe.integrated;meter.learn=3;}
+   else if(samples==0)meter.seconds=float(elapsed)/sr;
+ }
+ }
+ pkL=std::max(pkL,std::abs(out.l));pkR=std::max(pkR,std::abs(out.r));monitor+=speed*((listen?1.f:0.f)-monitor);
+ if(std::abs(monitor-(listen?1.f:0.f))<.00001f)monitor=listen?1:0;
+ matchWet+=speed*((compare==1?1.f:0.f)-matchWet);
+ matchDry+=speed*((compare==2?1.f:0.f)-matchDry);
+ smoothWet+=blendRate*(wetTrim-smoothWet);smoothDry+=blendRate*(dryTrim-smoothDry);
+ auto audition=[&](float orig,float result){
+ float ab=result*(1-matchDry-matchWet+matchWet*smoothWet)+matchDry*smoothDry*orig;
+ return ab*(1-monitor)+monitor*std::clamp((orig-result)*.25118864f,-1.f,1.f);};
+ l[j]=audition(dry.l,out.l);if(r)r[j]=audition(dry.r,out.r);
+ if(++samples>=int(sr*.01f)){
+ int t=meter.head.load();auto& b=meter.bars[t];b.in=pkIn;b.out=std::max(pkL,pkR);b.gr=red;meter.head=(t+1)%800;
+ meter.l=std::max(pkL,meter.l.load()*.974f);meter.r=std::max(pkR,meter.r.load()*.974f);meter.tp=pkTP;
+ meter.driven=std::max(pre,meter.driven.load()*.973f);meter.bent=std::max(post,meter.bent.load()*.973f);pre=post=0;
+ meter.gr=std::max(red,meter.gr.load()*.973f);meter.clip=std::max(clipped,meter.clip.load()*.973f);
+ meter.m=loud.moment;meter.s=loud.shortL;meter.i=loud.integrated;
+ pkIn=pkL=pkR=red=clipped=0;samples=0;
+ }
+ }
+ }
+};
+}
