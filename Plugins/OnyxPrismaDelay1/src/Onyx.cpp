@@ -1,11 +1,13 @@
 #define TAPE 0
 #define DELAY 1
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ritmo.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Engine.h"
 #include "brand.h"
 #include "painel.h"
 #include "State.h"
+#include "texto.h"
 using namespace juce;
 using namespace ox;
 using R=Rectangle<int>;
@@ -60,7 +62,7 @@ struct OxProcessor : AudioProcessor {
  OxProcessor():AudioProcessor(BusesProperties().withInput("In",AudioChannelSet::stereo(),true).withOutput("Out",AudioChannelSet::stereo(),true)){
  for(int i=0;i<Count;i++){auto s=spec[i];
  auto show=[i](float f,int){return fmt(i,f);};
- addParameter(par[i]=new AudioParameterFloat(ParameterID("onyx"+String(i),1),s.name,NormalisableRange<float>(s.lo,s.hi,s.step),s.def,AudioParameterFloatAttributes().withStringFromValueFunction(show)));
+ addParameter(par[i]=new AudioParameterFloat(ParameterID("onyx"+String(i),1),s.name,NormalisableRange<float>(s.lo,s.hi,s.step),s.def,AudioParameterFloatAttributes().withStringFromValueFunction(show).withValueFromStringFunction(prisma::textoParaValor(s.lo,s.hi,s.step,show))));
  }}
  const String getName()const override{return JucePlugin_Name;}
  bool acceptsMidi()const override{return false;} bool producesMidi()const override{return false;}
@@ -69,7 +71,8 @@ struct OxProcessor : AudioProcessor {
  int getNumPrograms()override{return 1;} int getCurrentProgram()override{return 0;} void setCurrentProgram(int)override{}
  const String getProgramName(int)override{return String(CharPointer_UTF8("Padr\xc3\xa3o"));} void changeProgramName(int,const String&)override{}
  void prepareToPlay(double sr,int)override{engine.init(float(sr));if(TAPE)setLatencySamples(24);tempo=0;}void releaseResources()override{}
- void processBlock(AudioBuffer<float>& b,MidiBuffer&)override{
+ prisma::ui::Atividade atividade;
+ void processBlock(AudioBuffer<float>& b,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,b);
  ScopedNoDenormals guard;float t=0;if(auto* h=getPlayHead())if(auto pos=h->getPosition())if(auto bpm=pos->getBpm())if(*bpm>0&&std::isfinite(*bpm))t=float(*bpm);
  tempo.store(t);float v[Count];for(int i=0;i<Count;i++)v[i]=par[i]->get();
  #if !TAPE
@@ -84,15 +87,17 @@ struct OxProcessor : AudioProcessor {
 };
 struct Panel:AudioProcessorEditor,private Timer{
  OxProcessor& fx;int drag=-1,edit=-1;float start=0;TextEditor field;
- Colour bg{0xff101519},panel{0xff222838},ink{0xfffbf8ef},grey{0xffafbabe},mint{0xff76d8ff},gold{TAPE?0xff83e5cd:0xffffb578},dark{0xff0d111c};
+ // v10.2: paleta do tema (mint = acento Violeta, gold = Lavanda; onlit = texto sobre tecla acesa)
+ Colour bg=prisma::tema::vazio,panel=prisma::tema::chassi,ink=prisma::tema::texto,grey=prisma::tema::legenda,mint=prisma::tema::ativo,gold=prisma::tema::foco,dark=prisma::tema::vazio,onlit=prisma::tema::texto;
  float val(int i)const{return fx.par[i]->get();}
  Panel(OxProcessor& p):AudioProcessorEditor(p),fx(p){setSize(960,H);startTimerHz(16);addChildComponent(field);field.setJustification(Justification::centred);field.setInputRestrictions(9,"0123456789.,-");field.onReturnKey=[this]{finish(true);};field.onFocusLost=[this]{finish(true);};field.onEscapeKey=[this]{finish(false);};}
  ~Panel()override{finish(false);}
+ prisma::ui::Ritmo ritmo;
  void timerCallback()override{
 #ifndef PRISMA_PREVIEW
  if(!isShowing())return;
 #endif
- inDb=std::max(prisma::ui::toDb(fx.inPeak.exchange(0)),inDb-1.5f);outDb=std::max(prisma::ui::toDb(fx.outPeak.exchange(0)),outDb-1.5f);repaint();}
+ inDb=std::max(prisma::ui::toDb(fx.inPeak.exchange(0)),inDb-1.5f);outDb=std::max(prisma::ui::toDb(fx.outPeak.exchange(0)),outDb-1.5f);if(ritmo.pede(prisma::ui::estado(*this,{inDb,outDb}),fx.atividade.recente()))repaint();}
  void put(int id,float x){auto*q=fx.par[id];q->beginChangeGesture();q->setValueNotifyingHost(q->convertTo0to1(jlimit(spec[id].lo,spec[id].hi,x)));q->endChangeGesture();}
  void change(int i,float x){
 #if DELAY
@@ -229,34 +234,34 @@ struct Panel:AudioProcessorEditor,private Timer{
 #endif
  }
 #endif
- void paint(Graphics& g)override{
+ void paint(Graphics& g)override{auto cronometro_=ritmo.mede();
  canvas(g,mint,getWidth(),getHeight());
  auto box=[&](R r,Colour c,float rad=7){prisma::ui::boxAuto(g,r,c,rad,{mint,gold},panel,dark);};
- auto label=[&](String s,R r,float h,Colour c){g.setColour(c);g.setFont(Font(h,Font::bold));g.drawText(s,r,Justification::centred,false);};
+ auto label=[&](String s,R r,float h,Colour c){g.setColour(c);g.setFont(Font(h,Font::bold));prisma::ui::texto(g,s,r,Justification::centred,c);};
  prism(g,mint,21,15,260,"PRISMA    DELAY");
  {const R r=presetBox();box(r,panel);label(presets.current.isEmpty()?String("PRESETS"):presets.current,r.withTrimmedRight(20),14,presets.current.isEmpty()?ink:mint);
   Path tri;const float x=float(r.getRight()-16),y=float(r.getCentreY());tri.addTriangle(x-5,y-3,x+5,y-3,x,y+3);g.setColour(grey);g.fillPath(tri);}
- for(int k=0;k<2;k++){const bool lit=ab.onB==(k==1);box(abBox(k),lit?mint:panel,6);label(k?"B":"A",abBox(k),14,lit?dark:grey);}
+ for(int k=0;k<2;k++){const bool lit=ab.onB==(k==1);box(abBox(k),lit?mint:panel,6);label(k?"B":"A",abBox(k),14,lit?onlit:grey);}
  {const R m=meterBox();box(m,dark);
   for(int k=0;k<2;k++){const float d=k?outDb:inDb;auto& h=k?outHold:inHold;h.update(d);
    label(k?"OUT":"IN",{m.getX()+6,m.getY()+3+k*18,34,16},11,grey);
    prisma::ui::meterBar(g,juce::Rectangle<float>(m.getX()+42.f,m.getY()+5.f+k*18,222,12),d,h.v,k?gold:mint,false,48,false);
-   label(prisma::ui::dbText(d),{m.getRight()-64,m.getY()+3+k*18,60,16},12,d>-.5f?Colours::red:ink);}}
- for(int j=0;j<9;j++){auto r=choice(j);int i=index(j);bool active=int(val(i))==pick(j);box(r,active?(group(j)==1?gold:mint):panel);label(fmt(i,pick(j)),r,14,active?dark:grey);}
+   label(prisma::ui::dbText(d),{m.getRight()-64,m.getY()+3+k*18,60,16},12,d>-.5f?prisma::tema::erro:ink);}}
+ for(int j=0;j<9;j++){auto r=choice(j);int i=index(j);bool active=int(val(i))==pick(j);box(r,active?(group(j)==1?gold:mint):panel);label(fmt(i,pick(j)),r,14,active?onlit:grey);}
 #if TAPE
- box({24,124,912,150},Colour(0xff251f1b));
+ box({24,124,912,150},prisma::tema::neutro(0xff251f1b));
  for(int i:{0,1}){
  float x=110+740*i;g.setColour(dark);g.fillEllipse(x-62,137,124,124);g.setColour(mint);g.drawEllipse(x-58,141,116,116,2);g.drawEllipse(x-18,181,36,36,3);
- for(int j=0;j<6;j++){float a=j*1.0472f+i*.4f;g.setColour(Colour(0xff544439));g.fillEllipse(x-13+39*cosf(a),186+39*sinf(a),26,26);}
+ for(int j=0;j<6;j++){float a=j*1.0472f+i*.4f;g.setColour(prisma::tema::neutro(0xff544439));g.fillEllipse(x-13+39*cosf(a),186+39*sinf(a),26,26);}
  g.setColour(gold);g.fillEllipse(x-7,192,14,14);}
  for(int j=0;j<2;j++){float d=Decibels::gainToDecibels(j?1-fx.engine.reduction.load():fx.engine.peak.load(),-90.f);
- label(j?"GLUE   /   GR":"OUTPUT",{196,144+55*j,110,25},14,ink);label(d<=-90?"--":String(d,1)+" dB",{660,144+55*j,100,25},16,d>0?Colours::red:gold);
- for(int i=0;i<45;i++){bool on=j?(-d>i*.2f):(d>i-45);box({313+8*i,149+55*j,5,17},on?(j?gold:mint):Colour(0xff504238),1);}}
+ label(j?"GLUE   /   GR":"OUTPUT",{196,144+55*j,110,25},14,ink);label(d<=-90?"--":String(d,1)+" dB",{660,144+55*j,100,25},16,d>0?prisma::tema::erro:gold);
+ for(int i=0;i<45;i++){bool on=j?(-d>i*.2f):(d>i-45);box({313+8*i,149+55*j,5,17},on?(j?gold:mint):prisma::tema::neutro(0xff504238),1);}}
  label("4x   OVERSAMPLING      /      STEREO LINK",{280,239,410,19},12,grey);
 #else
  float bpm=fx.tempo.load(),b=bpm>0?bpm:val(Manual);box(bpmBox(),panel);label(bpm>0?"HOST BPM":"BPM MANUAL",{804,142,130,20},13,grey);label(String(b,1),{804,165,130,44},31,ink);
 #if DELAY
- for(int k=0;k<2;k++){bool sel=int(val(Sync))==k;R r(812+k*58,224,55,30);box(r,sel?mint:dark);label(k?"BPM":"MS",r,14,sel?dark:grey);}
+ for(int k=0;k<2;k++){bool sel=int(val(Sync))==k;R r(812+k*58,224,55,30);box(r,sel?mint:dark);label(k?"BPM":"MS",r,14,sel?onlit:grey);}
  float left=secs(b,val(Sync)?int(val(Pre)):0,val(ox::Time)),right=center()?left:secs(b,val(Sync)?int(val(Decay)):0,val(Amount));if(!center())right=std::clamp(right+.001f*val(Offset),.005f,8.f);float life=lifeTime(b,int(val(Life)));
 #else
  label(bpm>0?"SYNC":"BPM",{804,217,130,30},14,mint);
@@ -264,7 +269,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  // Feedback para em 92%: eco curto com cauda longa termina antes do pedido. Mostra o tempo real.
  const float reach=std::max(left,right)*6.907755f/-std::log(.92f);const bool decayCapped=life>reach;
  for(int i=0;i<cells();i++){
- auto r=cell(i);int id=param(i);box(r,Colour(0xff151e30));int x=r.getCentreX();
+ auto r=cell(i);int id=param(i);prisma::analog::visor(g,r.toFloat(),10);prisma::analog::cantos(g,r.toFloat());int x=r.getCentreX();
 #if DELAY
  String name=id==Life?decayCapped?"DECAY  /  NO LIMITE":"DECAY  /  -60 dB":center()?"CENTER":i?"RIGHT":"LEFT";
  String reading=id==Life?(life?String(std::min(life,reach),3)+" s":String(val(Mid),0)+" %"):String(1000*(i?right:left),1)+" ms";
@@ -272,7 +277,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  String name=i?"DECAY":"PRE-DELAY";String reading=i?String(rt(b,int(val(Decay)),val(ox::Time)),3)+" s":String(1000*preSec(b,int(val(Pre))),1)+" ms";
 #endif
  label(name,{x-105,140,210,22},14,grey);label(reading,{x-111,164,222,45},32,i==cells()-1?mint:gold);
- box({x-89,218,178,38},Colour(0xff293450));label(fmt(id,val(id)),{x-55,218,110,38},17,ink);label("-",{x-89,218,36,38},22,mint);label("+",{x+53,218,36,38},22,mint);
+ prisma::analog::chip(g,{float(x-89),218.f,178.f,38.f},false,false);label(fmt(id,val(id)),{x-55,218,110,38},17,ink);label("-",{x-89,218,36,38},22,mint);label("+",{x+53,218,36,38},22,mint);
  }
 #endif
  box({24,290,912,134*rows+8},panel);
@@ -291,7 +296,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  label(value,r.withY(r.getY()+100).withHeight(25),16,col);
  }
 #if DELAY
- box({257,345,56,30},val(Link)?mint:dark);label("LINK",{257,345,56,30},12,val(Link)?dark:grey);
+ box({257,345,56,30},val(Link)?mint:dark);label("LINK",{257,345,56,30},12,val(Link)?onlit:grey);
 #elif !TAPE
  label("WIDTH",{805,469,128,22},13,grey);label(val(Width)>100?"WIDE":val(Width)==0?"MONO":val(Width)<100?"NARROW":"STEREO",{805,493,128,24},16,mint);
 #endif

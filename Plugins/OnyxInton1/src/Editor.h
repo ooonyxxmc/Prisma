@@ -6,17 +6,21 @@ struct Editor:AudioProcessorEditor,private Timer{
  struct Button{Box b;int id;};
  std::vector<Button> buttons;
  int drag=-1,linked=-1;float origin=0,other=0;bool more=false;double focus=60;
- C color(int n){return C(0xff000000|n);}
+ // v10.2: cores pelo tema. Correct Pitch e Hard Tune usam o mesmo Violeta (o modo nao troca a cor do produto).
+ C color(int n){return prisma::tema::troca(C(0xff000000|n),{{0x54e4be,prisma::tema::cor::active},{0xffab62,prisma::tema::cor::active},{0x86afff,prisma::tema::cor::focus},{0xff6578,prisma::tema::cor::clip},{0x0a101a,prisma::tema::cor::text},{0x304461,0x4a4060}});}
  // v15: presets por finalidade, A/B, dicas e medidores em dB. Tudo na thread da interface.
  prisma::ui::Hint hint;prisma::ui::Presets presets;prisma::ui::AB ab;prisma::ui::Hold inHold,outHold;
  static const std::vector<prisma::ui::Preset>& presetList(){static const std::vector<prisma::ui::Preset> l{
+  // Regulagem do OnyxMC ao gravar: Correct Pitch, Speed 0,1 ms, Transition 10 ms, tolerancias desligadas, 100%, vibrato 100%,
+  // Formant ligado, Mi menor natural, 440 Hz. Este preset muda tambem tom e escala.
+  {"Produção","OnyxMC • Em 126 • 0.1 / 10","Correct Pitch 0,1 ms / 10 ms em Mi menor (também muda tom e escala)",{{Style,0},{Enable,1},{Speed,.1f},{Slide,10},{Amount,100},{Tol,0},{Hold,0},{Vib,1},{VDepth,100},{Formant,1},{Key,4},{Map,2},{Ref,440}}},
   {"Produção","Efeito robótico","Hard Tune instantâneo",{{Style,1},{Enable,1},{SpeedFX,.1f},{SlideFX,.1f},{AmountFX,100},{TolFX,0},{HoldFX,0},{VibFX,0}}},
   {"Produção","Trap melódico","Hard Tune rápido com transição curta",{{Style,1},{Enable,1},{SpeedFX,4},{SlideFX,25},{AmountFX,100},{TolFX,0},{VibFX,0}}},
   {"Produção","Correção firme","Correct Pitch rápido, afinação evidente",{{Style,0},{Enable,1},{Speed,6},{Slide,60},{Amount,100},{Tol,5},{Hold,20},{Vib,1}}},
   {"Mixagem","Voz natural","corrige sem aparecer",{{Style,0},{Enable,1},{Speed,25},{Slide,120},{Amount,85},{Tol,15},{Hold,45},{Vib,1},{VDepth,100}}},
   {"Mixagem","Backing vocals","afinação justa para dobras e coros",{{Style,0},{Enable,1},{Speed,12},{Slide,80},{Amount,100},{Tol,8},{Hold,30},{Vib,1},{VDepth,70}}},
   {"Mixagem","Voz solo expressiva","preserva vibrato e deslizes",{{Style,0},{Enable,1},{Speed,40},{Slide,160},{Amount,70},{Tol,20},{Hold,60},{Vib,1},{VDepth,120}}}};return l;}
- static int baseOf(int i){return i>=SpeedFX&&i<=FormantFX?i-SpeedFX+Speed:i;}
+ static int baseOf(int i){return i>=SpeedFX&&i<=FormantFX?i-SpeedFX+Speed:i>=SpeedSyncFX?i-SpeedSyncFX+SpeedSync:i;}
  static Str explain(int i){
   auto u=[](const char*t){return Str::fromUTF8(t);};
   switch(baseOf(i)){
@@ -44,7 +48,9 @@ struct Editor:AudioProcessorEditor,private Timer{
    case Target:return u("Target MIDI\nA tecla segurada (ou nota MIDI) vira o alvo da correção.");
    case Learn:return u("Learn scale\nAprende a escala com o que está sendo cantado.");
    case KeyOct:return u("Oitava do teclado\nQuais oitavas o teclado mostra.");
-   case Fine:return u("Fino\nPreservação de timbre mais precisa, com mais CPU.");}
+   case Fine:return u("Fino\nPreservação de timbre mais precisa, com mais CPU.");
+   case SpeedSync:return u("Speed sync\nSpeed em fração do compasso, pelo BPM do host (1/16 a 126 BPM = 119 ms). Off: vale o ms do botão. Sem BPM do host, também.");
+   case SlideSync:return u("Transition sync\nTransition em fração do compasso, pelo BPM do host. T = tercina. Off: vale o ms do botão.");}
   return u("Nota\nClique: ativa ou remove. Botão direito: escala, permitir, bloquear, subir, descer ou bypass.");}
  Str hintFor(int id){
   auto u=[](const char*t){return Str::fromUTF8(t);};
@@ -71,11 +77,15 @@ struct Editor:AudioProcessorEditor,private Timer{
  float val(int i){return r.raw[i]->load();}
  void put(int i,float v){auto*p=r.param[i];if(val(i)==v)return;p->beginChangeGesture();p->setValueNotifyingHost(p->convertTo0to1(v));p->endChangeGesture();}
  void clear(){for(int i=Keys;i<Fine;i++)put(i,0);}
+ prisma::ui::Ritmo ritmo;
  void timerCallback()override{
+#ifndef PRISMA_PREVIEW
+ if(!isShowing())return;
+#endif
   int bits=r.learned.exchange(0);
   if(bits&&val(Learn))for(int i=0;i<12;i++)if(bits&(1<<i))put(Keys+i,1);
   int note=r.heard;if(note>=0&&fabs(note-focus)>5)focus+=.12*(note-focus);
-  repaint();
+  if(ritmo.pede(prisma::ui::estado(*this,{focus,double(r.heard.load())}),r.atividade.recente()))repaint();
  }
  void value(int id,int v){
   if(id==Map||id==Key)clear();
@@ -87,12 +97,12 @@ struct Editor:AudioProcessorEditor,private Timer{
   if(val(Group)){for(int n=k%12;n<128;n+=12)put(Octaves+n,0);put(Keys+k%12,action);}
   else put(Octaves+k,action);
  }
- void paint(Graphics&g)override{
+ void paint(Graphics&g)override{auto cronometro_=ritmo.mede();
   g.addTransform(AffineTransform::scale(getWidth()/float(W),getHeight()/float(H)));buttons.clear();
   auto p=r.snapshot();bool hard=p.v[Style];int accent=hard?orange:green;
   prisma::ui::backdrop(g,color(accent),W,H);
   auto txt=[&](Box b,Str label,int c=white,float size=15,bool bold=false,int align=Justification::centred){
-   g.setColour(color(c));g.setFont(Font(size,bold?Font::bold:Font::plain));g.drawFittedText(label,b,align,1,.72f);};
+   g.setColour(color(c));g.setFont(Font(size,bold?Font::bold:Font::plain));prisma::ui::texto(g,label,b,align,color(c),.72f);};
   auto box=[&](Box b,int c,float radius=8){prisma::ui::boxAuto(g,b,color(c),radius,{color(green),color(orange),color(blue)},color(soft),color(panel));};
   auto btn=[&](Box b,Str text,int id,bool on=false,int c=0){box(b,on?(c?c:accent):soft);txt(b.reduced(4,0),text,on?ink:white,15,true);buttons.push_back({b,id});};
   auto label=[&](int i){return r.param[i]->getCurrentValueAsText();};
@@ -133,7 +143,10 @@ struct Editor:AudioProcessorEditor,private Timer{
      float v=r.history[layer][(end+j)%600],x=353+1.073*j,y=231-14*(v-center);
      if(v>0){if(prev<0||fabs(v-prev)>3)path.startNewSubPath(x,y);else path.lineTo(x,y);}prev=v;
     }
-    g.setColour(color(layer==1?accent:layer?blue:white).withAlpha(layer==1?1.f:.55f));g.strokePath(path,PathStrokeType(layer==1?2.3f:1.3f));
+    // v10.2: entrada pontilhada clara, alvo tracejado lavanda, saida (correcao) violeta solida
+    g.setColour(color(layer==1?accent:layer?blue:white).withAlpha(layer==1?1.f:layer?.85f:.7f));
+    if(layer==1)g.strokePath(path,PathStrokeType(2.3f));
+    else{const float dot[]={1.6f,3.2f},dash[]={7.f,4.f};Path out;PathStrokeType(layer?1.5f:1.6f,PathStrokeType::curved,PathStrokeType::rounded).createDashedStroke(out,path,layer?dash:dot,2);g.fillPath(out);}
    }
    txt({591,138,134,20},"Voz",grey,13,true);txt({705,138,112,20},"Alvo",blue,13,true);txt({831,138,150,20},pt("Correção estimada"),accent,13,true);
   }
@@ -142,7 +155,9 @@ struct Editor:AudioProcessorEditor,private Timer{
     int i=p.bank(key);float a=r.param[i]->getValue();
     auto arc=[&](float amount,int c){Path ring;ring.addCentredArc(x,408,39,39,0,-2.42f,-2.42f+4.84f*amount,true);g.setColour(color(c));g.strokePath(ring,PathStrokeType(4,PathStrokeType::curved,PathStrokeType::rounded));};
     (void)arc;prisma::ui::knob(g,float(x),408.f,39,32,a,color(accent));
-    txt({x-82,341,164,25},name,grey,16,true);txt({x-80,439,160,29},label(i),white,19,true);buttons.push_back({{x-69,341,138,127},i});};
+    Str shown=label(i);
+    if(key==Speed||key==Slide){const int sy=(p.v[Style]?SpeedSyncFX:SpeedSync)+(key==Slide);if(p.v[sy]>0){const double ms=syncMs(int(p.v[sy]),r.bpm.load());shown=r.param[sy]->getCurrentValueAsText()+(ms>0?"  "+Str(ms,1)+" ms":"");}}
+    txt({x-82,341,164,25},name,grey,16,true);txt({x-80,439,160,29},shown,white,19,true);buttons.push_back({{x-69,341,138,127},i});};
    dial(105,Speed,"Speed");dial(309,Slide,"Transition");dial(511,Amount,"Correction");dial(710,VDepth,"Vibrato");
    btn({177,391,56,34},"Link",Link,val(Link));
    btn({810,354,124,43},p.get(Formant)?"Formant ON":"Formant OFF",p.bank(Formant),p.get(Formant));btn({941,354,64,43},"Fino",Fine,p.v[Fine]&&p.get(Formant));
@@ -152,14 +167,16 @@ struct Editor:AudioProcessorEditor,private Timer{
    if(val(Voice)==8){field({340,349,137,52},"Low",Low);field({486,349,137,52},"High",High);}
    else btn({340,349,283,52},Str(int(p.v[Low]))+" - "+Str(int(p.v[High]))+" Hz   /   Editar",-13);
    field({635,349,184,52},"Tone level",ToneVol);field({831,349,187,52},"Octaves",Group);
-   btn({22,412,177,42},"Reference tone",Listen,val(Listen));btn({208,412,168,42},"Target MIDI",Target,val(Target));
-   btn({386,412,173,42},"Learn scale",Learn,val(Learn));btn({568,412,157,42},"Reset notes",-14);
-   btn({735,412,283,42},r.arm>=0?"Cancelar MIDI Learn":"Limpar vinculos MIDI",-15);
+   btn({22,412,140,42},"Reference tone",Listen,val(Listen));btn({168,412,124,42},"Target MIDI",Target,val(Target));
+   btn({298,412,124,42},"Learn scale",Learn,val(Learn));btn({428,412,124,42},"Reset notes",-14);
+   btn({558,412,168,42},r.arm>=0?"Cancelar Learn":"Limpar MIDI",-15);
+   field({732,412,140,42},"SPEED SYNC",p.v[Style]?SpeedSyncFX:SpeedSync);field({878,412,140,42},"TRANS. SYNC",p.v[Style]?SlideSyncFX:SlideSync);
   }
   txt({22,470,317,26},"NOTAS    /    "+named(12*(int(val(KeyOct))+1))+"  -  "+named(12*(int(val(KeyOct))+1)+23),grey,13,true,Justification::centredLeft);
   txt({345,470,535,26},r.arm>=0?"Mova um controlador MIDI":val(Target)?"Segure uma tecla para definir o alvo":val(Listen)?"Segure uma tecla para ouvir":pt("Clique para ativar ou remover   /   Botão direito para editar"),grey,14);
   btn({912,466,48,29},"-",-16);btn({969,466,49,29},"+",-17);
   int base=12*(1+int(p.v[KeyOct])),idx=0;
+  prisma::auditoria::Camada teclado; // teclas pretas sobre as brancas, de proposito
   for(int black=0;black<=1;black++){
    idx=0;
    for(int j=0;j<24;j++){
@@ -167,9 +184,12 @@ struct Editor:AudioProcessorEditor,private Timer{
     int x=23+71*idx;if(!dark)idx++;
     if(black!=int(dark))continue;
     Box b=dark?Box(x-22,503,42,58):Box(x,503,68,94);
-    int fill=r.active==k||t==k?accent:st==1?(dark?0x304461:0xdbe4ef):dark?0x0b101b:0x273347;
+    // v13: marfim nas brancas da escala, preto laqueado nas pretas, LED violeta no alto da tecla ativa
+    int fill=r.active==k||t==k?accent:st==1?(dark?0x2c2536:0xefe7d4):dark?0x0b0a10:0x2a2433;
     box(b.expanded(2),ink,6);box(b,fill,5);
-    txt(b.withTop(b.getBottom()-25),Str(nn[pc])+(st==3?" +":st==4?" -":st==5?" /":""),fill==accent||fill==0xdbe4ef?ink:grey,14,true);
+    if(fill==0xefe7d4){g.setGradientFill(ColourGradient(juce::Colours::white.withAlpha(.35f),0,float(b.getY()),juce::Colours::black.withAlpha(.10f),0,float(b.getBottom()),false));g.fillRoundedRectangle(b.toFloat().reduced(1),4);}
+    if(st>=1){const float lx=float(b.getCentreX()),ly=float(b.getY()+8);g.setColour(prisma::analog::cor::led.withAlpha(.25f));g.fillEllipse(lx-6,ly-4,12,8);g.setColour(prisma::analog::cor::led);g.fillRoundedRectangle(lx-5,ly-2,10,4,2);}
+    txt(b.withTop(b.getBottom()-25),Str(nn[pc])+(st==3?" +":st==4?" -":st==5?" /":""),fill==accent?ink:fill==0xefe7d4?0x08070d:grey,14,true);
     if(n==k)box({b.getCentreX()-10,b.getBottom()-29,20,3},blue,1);
     buttons.push_back({b,-100-k});
    }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ritmo.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Inton.h"
 using namespace juce;
@@ -15,7 +16,7 @@ struct Processor:AudioProcessor,private Timer{
  std::array<RangedAudioParameter*,Count> param{};
  std::array<std::atomic<float>*,Count> raw{};
  std::atomic<int> pressed{-1},active{-1},heard{-1},wanted{-1},write{0},learned{0};
- std::atomic<float> hz{0},shift{0},input{0},output{0},history[3][600]{};
+ std::atomic<float> hz{0},shift{0},input{0},output{0},bpm{0},history[3][600]{};
  Engine engine;
  int notes[128]{},serial=0,midiKey=-1,bins=0;
  static AudioProcessorValueTreeState::ParameterLayout layout(){
@@ -48,6 +49,9 @@ struct Processor:AudioProcessor,private Timer{
   menu(Target,"Target pitch","Off|On");menu(Learn,"MIDI Learn","Off|On");f(KeyOct,"Keyboard octave",1,5,3,1);
   for(int i=0;i<140;i++)menu(Keys+i,i<12?"Group "+Str(nn[i]):"Note "+named(i-12),"Scale|Allow|Block|Up|Down|Bypass");
   menu(Fine,"Formant fino","Off|On");
+  // 1.5.0: Sync por banco, no fim (projetos antigos ficam em Off = ms livre).
+  menu(SpeedSync,"Correct Speed sync",syncNames);menu(SlideSync,"Correct Note Transition sync",syncNames);
+  menu(SpeedSyncFX,"FX Speed sync",syncNames);menu(SlideSyncFX,"FX Note Transition sync",syncNames);
   return l;
  }
  Processor():AudioProcessor(BusesProperties().withInput("Input",AudioChannelSet::stereo(),true).withOutput("Output",AudioChannelSet::stereo(),true)),state(*this,nullptr,"Inton",layout()){
@@ -62,8 +66,10 @@ struct Processor:AudioProcessor,private Timer{
  void prepareToPlay(double sr,int)override{engine.init(sr);setLatencySamples(engine.shift.delay);bins=serial=0;midiKey=-1;std::fill_n(notes,128,0);write=0;for(auto& h:history)for(auto&x:h)x=-1;}
  void releaseResources()override{}
  bool isBusesLayoutSupported(const BusesLayout&b)const override{auto ch=b.getMainInputChannelSet();return (ch==AudioChannelSet::mono()||ch==AudioChannelSet::stereo())&&ch==b.getMainOutputChannelSet();}
- void processBlock(AudioBuffer<float>&a,MidiBuffer&midi)override{
+ prisma::ui::Atividade atividade;
+ void processBlock(AudioBuffer<float>&a,MidiBuffer&midi)override{prisma::ui::Atividade::Escuta escuta_(atividade,a);
   ScopedNoDenormals guard;Settings p=snapshot();
+  if(auto*h=getPlayHead())if(auto pos=h->getPosition())if(auto b=pos->getBpm()){p.tempo(*b);bpm=float(*b);}
   auto event=midi.cbegin();int channels=a.getNumChannels();float *x=a.getWritePointer(0),*y=channels==2?a.getWritePointer(1):nullptr;
   float in=0,out=0;int click=pressed.load();
   for(int i=0;i<a.getNumSamples();i++){

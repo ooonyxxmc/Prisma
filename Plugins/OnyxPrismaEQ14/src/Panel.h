@@ -3,10 +3,15 @@ struct Panel:AudioProcessorEditor,private Timer{
  int slot=0,handle=-1,paired=-1;
  bool rangeDrag=false;
  int channelColour(int c){
-  constexpr int palette[]={0x53aeff,0xffbd57,0xbe87ff,0x63ebce,0xff829b};
+  constexpr int palette[]={int(prisma::tema::canal::stereo&0xffffff),int(prisma::tema::canal::mid&0xffffff),int(prisma::tema::canal::side&0xffffff),int(prisma::tema::canal::left&0xffffff),int(prisma::tema::canal::right&0xffffff)};
   return palette[c];
  }
  int bandColour(int j){return channelColour(int(v(j+Chan)));}
+ // Stereo continuo; Mid tracejado longo; Side pontilhado; Left traco e ponto; Right tracejado curto.
+ void strokeChannel(Graphics& g,const Path& p,int c,float w){
+  g.setColour(col(channelColour(c)));if(c==0){g.strokePath(p,PathStrokeType(w));return;}
+  static const float d[5][4]={{0,0,0,0},{11,5,11,5},{2,4,2,4},{9,4,2,4},{5,4,5,4}};
+  Path out;PathStrokeType(w).createDashedStroke(out,p,d[c],4);g.fillPath(out);}
  float fpos(float hz){return 434+522*log(hz/20.)/log(1000.);}
  float fromPos(float x){return 20*pow(1000.,std::clamp((x-434.)/522.,0.,1.));}
  void slideLimit(int x){
@@ -16,6 +21,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  }
  bool scPage=false;
  void openSC(bool open){
+  if(IS_EQ)open=false; // o EQ nao desenha a pagina SC: base() apontaria para o bloco SC no desenho do EQ
   if(open&&!v(RouteSC))set(RouteSC,1);
   scPage=open;rack.page=open?slot+1:0;rack.listen=-1;rack.monitor=-1;repaint();
  }
@@ -43,9 +49,9 @@ struct Panel:AudioProcessorEditor,private Timer{
  static constexpr int W=1200,H=740;
  static constexpr int mint=0x63ebce,gold=0xffbd77,white=0xe7edf8,grey=0x98aac2,bg=0x0c111c,surf=0x192335;
  using C=juce::Colour;
- int accent=IS_EQ?mint:gold;
+ int accent=mint; // v10.2: acento unico Violeta nos dois
  Values alternate{};bool isB=false,stored=false;
- C col(int c){return C(0xff000000u|c);}
+ C col(int c){return prisma::tema::troca(C(0xff000000u|c),{{0x63ebce,prisma::tema::cor::active},{0xffbd77,prisma::tema::cor::focus},{0x80a1df,prisma::tema::cor::muted},{0x94b3f2,prisma::tema::cor::focus},{0x2f4a78,0x3b3352},{0x236557,0x4a2d86},{0x91caff,prisma::tema::cor::active},{0xc93f43,0x9b2c43},{0x473324,0x2c2340},{0x33291f,0x261f36},{0x7eacd4,prisma::tema::cor::rim},{0x87b1d2,prisma::tema::cor::rim},{0xffd9a0,prisma::tema::cor::focus},{0xff6b6b,prisma::tema::cor::clip},{0xff5a5f,prisma::tema::cor::clip},{0xff8075,prisma::tema::cor::clip}});}
  float spectrum[2][1024]{};int pos=0;
  Str message;int timeout=0;
  // v15: dicas, presets por finalidade, A/B, medidor de saida e leitura sob o cursor.
@@ -67,6 +73,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   extra=false;repaint();}
  Str hintFor(int key){
   auto u=[](const char*t){return Str::fromUTF8(t);};
+  if(key==-71)return u("Fechar a paleta\nEsconde os controles da banda. Escape ou um clique numa área vazia do gráfico fazem o mesmo.");
   if(key==-50)return u("Presets\nPontos de partida por finalidade: produção, mixagem e masterização. Reset e \"Desfazer preset\" ficam no fim do menu.");
   if(key==-51||key==-52)return u("Comparação A/B\nGuarda dois ajustes e alterna entre eles. Na primeira troca, B começa igual a A.");
   if(key==-53)return u("Saída\nPico da saída em dBFS, com retenção de 1,5 s. Vermelho: acima de -0,5 dB.");
@@ -93,16 +100,28 @@ struct Panel:AudioProcessorEditor,private Timer{
     else if(key==PhaseMode)t=u("Zero Latency: sem atraso. Natural Phase: fase próxima do analógico. Linear Phase: sem desvio de fase, com latência. \"+ HF\": curva analógica nos agudos.");
     else if(key==Delta)t=u("Ouve só a diferença: o que o EQ está tirando ou somando.");}
   const bool choice=dynamic_cast<AudioParameterChoice*>(rack.pars[key])!=nullptr;
-  return rack.pars[key]->getName(40)+"   "+display(key)+"\n"+t+(t.isEmpty()?"":"\n")+(choice?u("Clique: escolhe"):u("Arraste: ajusta  ·  Shift: fino  ·  Duplo clique: padrão  ·  Botão direito: digitar"));}
+  return (par(key)?par(key)->getName(40):Str())+"   "+display(key)+"\n"+t+(t.isEmpty()?"":"\n")+(choice?u("Clique: escolhe"):u("Arraste: ajusta  ·  Shift: fino  ·  Duplo clique: padrão  ·  Botão direito: digitar"));}
  void mouseMove(const MouseEvent&e)override{hover={px(e),py(e)};hint.move(hover,drag>=0?Str():hintFor(hit(e)));if(IS_EQ)repaint();}
  void mouseExit(const MouseEvent&)override{hint.clear();hover={-1,-1};}
- Panel(Rack&r):AudioProcessorEditor(r),rack(r){slot=std::max(0,r.page.load()-1);scPage=r.page>0;if(!IS_EQ)s=int(v(Order));setSize(W,H);setResizable(true,true);setResizeLimits(840,518,1800,1110);getConstrainer()->setFixedAspectRatio(double(W)/H);startTimerHz(50);hits.reserve(90);}
+ Panel(Rack&r):AudioProcessorEditor(r),rack(r){slot=std::clamp(r.page.load()-1,0,1);scPage=!IS_EQ&&r.page>0;if(!IS_EQ)s=int(v(Order));setSize(W,H);setResizable(true,true);setResizeLimits(840,518,1800,1110);getConstrainer()->setFixedAspectRatio(double(W)/H);if(IS_EQ)setWantsKeyboardFocus(true);startTimerHz(50);hits.reserve(90);}
  ~Panel()override{rack.monitor=-1;rack.listen=-1;}
  float v(int i){return rack.val(i);}
+ // Unico acesso do painel aos parametros: nulo quando o indice sai da tabela ou o parametro nao existe neste plugin
+ // ou modelo (o EQ nao tem Clock, Grid nem os controles do Comp; cada modelo do Comp tem os seus). Ninguem desreferencia pars[] direto.
+ RangedAudioParameter* par(int id){return id>=0&&id<Total?rack.pars[id]:nullptr;}
+ void gesto(int id,bool comeca){if(auto*q=par(id)){if(comeca)q->beginChangeGesture();else q->endChangeGesture();}}
+ void envia(int id,float x01){if(auto*q=par(id))q->setValueNotifyingHost(x01);}
+ void enviaReal(int id,float x){if(auto*q=par(id))q->setValueNotifyingHost(q->convertTo0to1(x));}
  float local(int i){return v(s*Count+i);}
  void set(int i,float val){if(auto*p=rack.pars[i]){p->beginChangeGesture();p->setValueNotifyingHost(p->convertTo0to1(val));p->endChangeGesture();}}
  void reset(){for(int k=0;k<Total;k++)if(k<RouteSC||k>=Ext)if(auto*p=rack.pars[k])set(k,p->convertFrom0to1(p->getDefaultValue()));rack.listen=-1;}
- void select(int i){s=i;rack.listen=-1;}
+ void select(int i){s=i;rack.listen=-1;aberta=true;lugar();}
+ bool emCima=false;void lugar(){const int j=s*Count;emCima=yy(v(j+Shape)>=3?0:v(j+Gain))>520;}
+ float lr[2]{};bool aberta=false; // paleta da banda selecionada (so interface, nao vai para o estado)
+ // Shift: o ponto anda um decimo do que o mouse anda, a partir de onde o arraste comecou
+ juce::Point<float> fino(const MouseEvent&e){const float x=float(px(e)),y=float(py(e));if(!e.mods.isShiftDown())return {x,y};
+  const float x0=float(e.getMouseDownX()*double(W)/getWidth()),y0=float(e.getMouseDownY()*double(H)/getHeight());return {x0+(x-x0)*.1f,y0+(y-y0)*.1f};}
+ bool keyPressed(const KeyPress&k)override{if(IS_EQ&&aberta&&k==KeyPress::escapeKey){aberta=false;repaint();return true;}return false;}
  void preset(int a){
   std::fill_n(deleted,N,false);reset();if(!IS_EQ)set(RouteSC,0);if(!a){select(IS_EQ?0:2);return;}
   if(IS_EQ){
@@ -128,7 +147,11 @@ struct Panel:AudioProcessorEditor,private Timer{
    if(a==5){set(2*Count+Ratio,2);set(2*Count+Atk,30);set(2*Count+Free,1);set(2*Count+prism::Grid,5);set(2*Count+prism::Range,2);set(2*Count+Mode,1);}
   }
  }
+ prisma::ui::Ritmo ritmo;
  void timerCallback()override{
+#ifndef PRISMA_PREVIEW
+ if(!isShowing())return;
+#endif
   if(timeout>0)--timeout;
   if(IS_EQ){
    using Z=std::complex<float>;Z z[2048];int end=rack.head;
@@ -137,8 +160,9 @@ struct Panel:AudioProcessorEditor,private Timer{
     for(int m=1;m<2048;m*=2){Z w=std::polar(1.f,-3.14159265f/m);for(int k=0;k<2048;k+=2*m){Z u=1;for(int j=k;j<k+m;j++){Z t=z[j+m]*u;z[j+m]=z[j]-t;z[j]+=t;u*=w;}}}
     for(int i=0;i<1024;i++)spectrum[c][i]=.84f*spectrum[c][i]+.16f*std::abs(z[i])/512;
    }
+   for(int c=0;c<2;c++)lr[c]=std::max(rack.lrPk[c].exchange(0),lr[c]*.9f);
   }else s=int(v(Order));
-  repaint();
+  if(ritmo.pede(prisma::ui::estado(*this,{double(timeout>0),double(rack.page.load()),double(aberta)}),rack.atividade.recente()))repaint();
  }
  float energy(int c,float hz){
   float y=0;int n=0;for(int i=1;i<1024;i++){float f=i*rack.fs/2048;if(f>hz*.68&&f<hz*1.48){y+=spectrum[c][i]*spectrum[c][i];n++;}}
@@ -157,7 +181,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  int px(const MouseEvent&e){return int(e.x*double(W)/getWidth());}
  int py(const MouseEvent&e){return int(e.y*double(H)/getHeight());}
  float xx(double f){return 52+1096*log(f/20)/log(1000);}
- float yy(double g){return 300-8.5*g;}
+ float yy(double g){return 400-11.6*g;}
  float ty(double d){return 121-4.25*std::clamp(d,-72.,0.);}
  double bpm(){return v(Clock)?v(Manual):rack.tempo.load();}
  double synced(int j){return prism::release(v(j+prism::Grid),v(j+Rel),bpm());}
@@ -166,7 +190,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   int j=base();
   if(!IS_EQ&&id==j+Rel&&v(j+prism::Grid))return Str(synced(j),2)+" ms";
   if(IS_EQ&&id<Wet&&id%Count==Slope&&cutSteps(id-Slope)>3)return "Brickwall";
-  return rack.pars[id]->getCurrentValueAsText();
+  return par(id)?par(id)->getCurrentValueAsText():Str();
  }
  void dynamic(int j,bool on){
   if(on){if(v(j+Shape)>2)set(j+Shape,0);set(j+On,1);if(!v(j+prism::Range))set(j+prism::Range,-4);}
@@ -183,7 +207,7 @@ struct Panel:AudioProcessorEditor,private Timer{
    for(int i=z;i<z+Count;i++)if(auto*p=rack.pars[i])set(i,p->convertFrom0to1(p->getDefaultValue()));
    set(Ext+j,0);const float hz=std::round(20*pow(1000.,std::clamp((x-52)/1096.,0.,1.)));const bool low=hz<=30; // de 20 a 30 Hz o duplo clique cria Low cut
    set(z+Freq,hz);if(low)set(z+Shape,3);
-   set(z+Gain,low?0:std::clamp((300-y)/8.5,-24.,24.));set(z+On,1);repaint();return;
+   set(z+Gain,low?0:std::clamp((400-y)/11.6,-24.,24.));set(z+On,1);repaint();return;
   }
  }
  void bandMenu(const MouseEvent&e,int j){
@@ -208,12 +232,12 @@ struct Panel:AudioProcessorEditor,private Timer{
    safe->repaint();
   });
  }
- void paint(Graphics& g)override{
+ void paint(Graphics& g)override{auto cronometro_=ritmo.mede();
   g.addTransform(AffineTransform::scale(getWidth()/float(W),getHeight()/float(H)));
   hits.clear();prisma::ui::backdrop(g,col(accent),W,H);int b=base();
   auto rect=[&](Box r,int c,float rad=7){if(c==surf)prisma::ui::card(g,r,rad,1);else if(c==0x101927)prisma::ui::card(g,r,rad,0);else prisma::ui::tinted(g,r.toFloat(),col(c),rad);};
   auto txt=[&](Box r,Str str,int colour=white,float size=15,bool bold=false,int align=Justification::centred){
-   g.setColour(col(colour));g.setFont(Font(size,bold?Font::bold:Font::plain));g.drawFittedText(str,r,align,1,.75f);};
+   g.setColour(col(colour));g.setFont(Font(size,bold?Font::bold:Font::plain));prisma::ui::texto(g,str,r,align,col(colour),.75f);};
   auto button=[&](Box r,Str label,int id,bool lit=false,int c=0){
    const C tone=col(c?c:accent);prisma::ui::button(g,r.toFloat(),tone,lit);txt(r.reduced(3,0),label,lit?prisma::ui::onLit(tone).getARGB()&0xffffff:white,15,true);hits.push_back({r,id});};
   auto field=[&](Box r,Str label,int id){
@@ -229,23 +253,41 @@ struct Panel:AudioProcessorEditor,private Timer{
   };
   prismLogo(g,col(accent),20,12,212,"PRISMA    EQ");
   if(IS_EQ){
-   button({242,14,180,34},presets.current.isEmpty()?Str("PRESETS   v"):presets.current+"   v",-50,false);
-   button({430,14,38,34},"A",-51,!ab.onB);button({474,14,38,34},"B",-52,ab.onB);
+   namespace A=prisma::analog;constexpr int ink=0xece6dc,tinta=0xb9adc9,led=0xdf91ff;
+   auto abtn=[&](Box r,Str label,int id,bool lit=false){A::chip(g,r.toFloat(),lit);txt(r.reduced(5,0),label,lit?0xffffff:ink,14,true);hits.push_back({r,id});};
+   auto afield=[&](Box r,Str label,int id){auto*p=rack.pars[id];if(!p)return;A::chip(g,r.toFloat(),false,false);
+    txt(r.withHeight(19).translated(0,3),label,tinta,12,true);txt(r.withTrimmedTop(18),display(id),dynamic_cast<AudioParameterChoice*>(p)?led:ink,15,true);hits.push_back({r,id});};
+   auto aknob=[&](int x,int y,int r,int id,Str name){auto*p=rack.pars[id];if(!p)return;
+    A::knob(g,float(x),float(y),float(r),p->getValue(),true,drag==id);
+    txt({x-60,y-r-22,120,18},name,tinta,13,true);txt({x-60,y+r+3,120,20},display(id),ink,15,true);hits.push_back({{x-r-14,y-r-22,2*r+28,2*r+46},id});};
+   for(auto q:{juce::Point<float>(10,10),{1190,10},{10,730},{1190,730}})A::parafuso(g,q.x,q.y,4.5f);
+   abtn({242,11,180,32},presets.current.isEmpty()?Str("PRESETS   v"):presets.current+"   v",-50,false);
+   abtn({430,11,38,32},"A",-51,!ab.onB);abtn({474,11,38,32},"B",-52,ab.onB);
    {const float d=prisma::ui::toDb(rack.out.load());outHold.update(d);
-    txt({522,14,40,34},"OUT",grey,13,true);prisma::ui::meterBar(g,juce::Rectangle<float>(564,15,180,32),d,outHold.v,col(accent),false,48);
-    txt({748,14,58,34},prisma::ui::dbText(d),d>-.5f?0xff6b6b:white,15,true);hits.push_back({{522,14,284,34},-53});}
-   button({812,14,95,34},"Match EXT",-6);button({916,14,163,34},display(PhaseMode)+(v(Exact)>0?" + HF":"")+"  v",PhaseMode,true,0x91caff);button({1088,14,88,34},"Delta",Delta,v(Delta),gold);
-   rect({20,65,1160,472},0x101927);
+    txt({522,11,40,32},"OUT",tinta,13,true);
+    // L e R em segmentos horizontais, de -48 a 0 dBFS; a marca branca e o pico retido
+    for(int c=0;c<2;c++){juce::Rectangle<float> r(576,14.f+c*14,168,11);const float a=std::clamp((prisma::auditoria::medidor(r,prisma::ui::toDb(lr[c]),false)+48)/48,0.f,1.f);
+     g.setColour(col(0x0a070f));g.fillRoundedRectangle(r,2);
+     for(int k=0;k<42;k++){const float f=k/42.f;const C cc=col(f>.92f?0xff6b7d:f>.8f?0xffc83a:led);g.setColour(f<a?cc:cc.withAlpha(.12f));g.fillRect(r.getX()+1+k*4,r.getY()+1,3.f,r.getHeight()-2);}
+     txt({562,int(r.getY())-1,12,13},c?"R":"L",tinta,11,true);}
+    {const float hx=576+168*std::clamp((outHold.v+48)/48,0.f,1.f);g.setColour(col(ink));g.fillRect(hx-1,14.f,2.f,25.f);}
+    txt({748,11,58,32},prisma::ui::dbText(d),d>-.5f?0xff6b7d:ink,15,true);hits.push_back({{522,11,284,32},-53});}
+   abtn({812,11,95,32},"Match EXT",-6);abtn({916,11,163,32},display(PhaseMode)+(v(Exact)>0?" + HF":"")+"  v",PhaseMode,true);abtn({1088,11,88,32},"Delta",Delta,v(Delta));
+   A::visor(g,{20.f,92.f,1160.f,632.f});
    for(int c=0;c<(local(Source)?2:1);c++){
-    Path p;p.startNewSubPath(52,505);float sr=rack.fs;
-    for(int k=1;k<1024;k++){double hz=k*sr/2048;if(hz<20||hz>20000)continue;p.lineTo(xx(hz),505-4.7*std::clamp(88+db(spectrum[c][k]),0.,90.));}
-    p.lineTo(1148,505);p.closeSubPath();g.setGradientFill(ColourGradient(col(c?gold:0x7eacd4).withAlpha(.46f),0,130,col(c?gold:0x7eacd4).withAlpha(.045f),0,510,false));g.fillPath(p);
-    g.setColour(col(c?gold:0x87b1d2).withAlpha(.55f));g.strokePath(p,PathStrokeType(1.2f));
+    Path p;p.startNewSubPath(52,690);float sr=rack.fs;
+    for(int k=1;k<1024;k++){double hz=k*sr/2048;if(hz<20||hz>20000)continue;p.lineTo(xx(hz),690-6.2*std::clamp(88+db(spectrum[c][k]),0.,90.));}
+    p.lineTo(1148,690);p.closeSubPath();g.setGradientFill(ColourGradient(col(c?gold:0x9a94a6).withAlpha(.40f),0,140,col(c?gold:0x9a94a6).withAlpha(.04f),0,690,false));g.fillPath(p);
+    g.setColour(col(c?gold:0xa9a3b5).withAlpha(.5f));g.strokePath(p,PathStrokeType(1.2f));
    }
    for(int f:{20,30,50,70,100,150,200,300,500,700,1000,1500,2000,3000,5000,7000,10000,15000,20000}){
-    int x=xx(f);g.setColour(col(0x233043));g.drawVerticalLine(x,75,507);
-    txt({x-24,508,48,22},f>=1000?Str(f/1000.,f==1500?1:0)+"k":Str(f),grey,13);}
-   for(int j=-24;j<=24;j+=6){g.setColour(col(j?0x233043:0x627089));g.drawHorizontalLine(yy(j),47,1149);txt({1148,int(yy(j))-10,31,20},Str(j),grey,13);}
+    int x=xx(f);g.setColour(col(0x233043));g.drawVerticalLine(x,100,690);
+    txt({x-24,694,48,22},f>=1000?Str(f/1000.,f==1500?1:0)+"k":Str(f),0xc9bfd6,13,true);}
+   // grade fina: frequencias intermediarias e linhas a cada 3 dB
+   g.setColour(col(0x1b1528));for(int f:{40,60,80,90,400,600,800,900,4000,6000,8000,9000})g.drawVerticalLine(int(xx(f)),100,690);
+   for(int j=-21;j<=21;j+=6)g.drawHorizontalLine(int(yy(j)),52,1148);
+   for(int j=-24;j<=24;j+=6)txt({22,int(yy(j))-10,28,20},(j>0?"+":"")+Str(j),0xc9bfd6,13,true,Justification::centredRight);
+   for(int j=-24;j<=24;j+=6){g.setColour(col(j?0x233043:0x627089));g.drawHorizontalLine(yy(j),47,1149);txt({1148,int(yy(j))-10,31,20},Str(j),0xc9bfd6,13,true);}
    int active[N],count=0;for(int i=0;i<N;i++)if(v(i*Count+On))active[count++]=i;
    using Z=std::complex<double>;Path path;double sr=rack.fs*(v(PhaseMode)==1?2:1);
    if(rate!=sr){rate=sr;for(int k=0;k<=320;k++){const double turn=3.14159265*20*pow(1000.,k/320.)/sr;flat[k]=turn;bent[k]=tan(std::min(3.14159265*.475,turn));}}
@@ -307,9 +349,11 @@ struct Panel:AudioProcessorEditor,private Timer{
    }
    int legend=55;
    if(!count)used[0]=true;
-   for(int c=0;c<5;c++)if(used[c]){
-    const char* labels[]={"Stereo","Mid","Side","Left","Right"};
-    rect({legend,78,79,23},bg,5);txt({legend,78,79,23},labels[c],channelColour(c),14,true);legend+=84;
+   for(int c=0;c<5;c++)if(used[c]&&!(aberta&&emCima)){
+    // v10.2: rotulo curto e tipo de linha por destino, para ler duas curvas que coincidem
+    const char* labels[]={"ST","M","S","L","R"};
+    rect({legend,100,79,23},bg,5);{Path sample;sample.startNewSubPath(float(legend+10),111.5f);sample.lineTo(float(legend+40),111.5f);strokeChannel(g,sample,c,2.f);}
+    txt({legend+44,100,32,23},labels[c],channelColour(c),14,true);legend+=84;
    }
    for(int i=0;i<5;i++){
     int c=(selected+i+1)%5;if(!used[c])continue;
@@ -318,59 +362,64 @@ struct Panel:AudioProcessorEditor,private Timer{
      float x=52+k*3.425f,y=yy(std::clamp(totals[c][k]+motion[c][k],-25.,25.));
      if(!k)line.startNewSubPath(x,y);else line.lineTo(x,y);
     }
-    g.setColour(col(channelColour(c)));g.strokePath(line,PathStrokeType(c==selected?2.8f:2.0f));
+    strokeChannel(g,line,c,c==selected?2.8f:2.0f);
    }
    for(int i=0;i<N;i++)if(v(i*Count+On)||(i==s&&!deleted[i])){
     int j=i*Count,x=int(xx(v(j+Freq))),y=int(yy(v(j+Shape)>=3?0:v(j+Gain)));
     int tone=!v(j+On)?grey:bandColour(j);
     if(v(j+prism::Range)&&v(j+Shape)<3){
      int bin=std::clamp(int((x-52)/3.425+.5),0,320);
-     int dest=std::clamp(int(Y(bin,i==s?limit[bin]:v(j+prism::Range))),82,505);
+     int dest=std::clamp(int(Y(bin,i==s?limit[bin]:v(j+prism::Range))),110,690);
      int dx=x>1100?x-29:x+29;
-     if(i==s){
+     if(i==s&&aberta){
       g.setColour(col(tone));g.drawLine(x,dest,dx,dest,1.5f);
       rect({dx-9,dest-6,18,12},tone,4);g.setColour(col(bg));g.drawHorizontalLine(dest,dx-5,dx+5);
       hits.push_back({{dx-13,dest-11,26,22},-19});
      }
      g.setColour(col(tone).withAlpha(.52f));g.drawLine(x,y,x,dest,4);g.drawHorizontalLine(dest,x-7,x+7);}
     g.setColour(col(tone));g.fillEllipse(x-8.f,y-8.f,16,16);
-    if(i==s){g.drawEllipse(x-12.f,y-12.f,24,24,1.5f);
-     Box tag(std::clamp(x-88,30,984),(local(prism::Range)>0&&y<454)||y<135?y+20:y-49,176,30);rect(tag,0x243244);txt(tag,display(j+Freq)+"   "+((v(j+Shape)==3||v(j+Shape)==4)?display(j+Slope):v(j+Shape)>=3?display(j+Shape):display(j+Gain)),white,15,true);}
+    if(i==s&&aberta){g.drawEllipse(x-12.f,y-12.f,24,24,1.5f);
+     Box tag(std::clamp(x-88,30,984),(local(prism::Range)>0&&y<640)||y<135?y+20:y-49,176,30);rect(tag,0x243244);txt(tag,display(j+Freq)+"   "+((v(j+Shape)==3||v(j+Shape)==4)?display(j+Slope):v(j+Shape)>=3?display(j+Shape):display(j+Gain)),white,15,true);}
     hits.push_back({{x-14,y-14,28,28},-200-i});
    }
    // Leitura sob o cursor: frequencia e ganho exatos do ponto, e o total da curva ali.
-   if(Box(52,82,1097,423).contains(hover)&&drag<0&&hint.text.isEmpty()){
-    const double hz=20*pow(1000.,std::clamp((hover.x-52)/1096.,0.,1.)),gdb=(300-hover.y)/8.5;
+   if(Box(52,110,1097,580).contains(hover)&&drag<0&&hint.text.isEmpty()){
+    const double hz=20*pow(1000.,std::clamp((hover.x-52)/1096.,0.,1.)),gdb=(400-hover.y)/11.6;
     const int bin=std::clamp(int((hover.x-52)/3.425+.5),0,320);const double curve=sumBins[bin]+live[bin];
-    g.setColour(col(white).withAlpha(.16f));g.drawVerticalLine(hover.x,82,505);g.drawHorizontalLine(hover.y,52,1148);
+    g.setColour(col(white).withAlpha(.16f));g.drawVerticalLine(hover.x,110,690);g.drawHorizontalLine(hover.y,52,1148);
     const Str t=(hz>=1000?Str(hz/1000,2)+" kHz":Str(int(hz+.5))+" Hz")+"   "+(gdb>0?"+":"")+Str(gdb,1)+" dB   "+Str::fromUTF8("·")+"   curva "+(curve>0?"+":"")+Str(curve,1)+" dB";
-    Box r(std::clamp(hover.x+12,56,1148-256),std::clamp(hover.y-34,84,476),256,24);rect(r,0x0b1019,5);txt(r,t,white,13,true);}
-   rect({20,547,1160,132},0x121d2d);
-   button({32,559,114,30},local(On)?"Active":"Bypass",b+On,local(On));
-   button({32,595,114,32},display(b+Shape),b+Shape);
-   button({32,633,114,32},display(b+Chan),b+Chan,true,toneSelected);
-   dial(222,614,b+Freq,"Frequency");
-   if(local(Shape)<3)dial(355,614,b+Gain,"Gain");
-   else if(local(Shape)==3||local(Shape)==4)field({295,587,120,52},"Slope",b+Slope);
-   if(!((local(Shape)==3||local(Shape)==4)&&local(Slope)))dial(480,614,b+Q,"Q");
-   if(dyn){
-    button({544,558,134,31},"Dynamic ON",-15,true,toneSelected);
-    button({544,595,134,32},local(Source)?"Sidechain 3/4":"SC   /   Interno",b+Source,local(Source),gold);
-    txt({542,632,138,32},Str((local(prism::Range)>0?1:-1)*rack.gr[s].load(),1)+" dB",toneSelected,17,true);
-    int keys[]={Thresh,prism::Range,Ratio,Parallel,Atk,Rel,Mode,Free};
-    const char* labels[]={"Threshold","Range","Ratio","Blend","Attack","Release","Detector","Filtro"};
-    for(int k=0;k<8;k++)field({688+k%4*120,557+k/4*57,114,52},labels[k],b+keys[k]);
-   }else{
-    if(local(Shape)<3)button({579,594,164,38},"Make Dynamic",-15);
-    field({869,587,137,52},"Mix",Wet);field({1017,587,137,52},"Output",Output);
+    Box r(std::clamp(hover.x+12,56,1148-256),std::clamp(hover.y-34,112,664),256,24);rect(r,0x0b1019,5);txt(r,t,white,13,true);}
+   // Prisma Analog (v13): faixa curta com Mix, Output, mensagem e latencia; os controles da banda so aparecem com a
+   // banda selecionada, numa paleta que fica do lado oposto ao ponto (Escape ou clique vazio fecha).
+   abtn({20,54,150,32},"Mix   "+display(Wet),Wet);abtn({176,54,190,32},"Output   "+display(Output),Output);
+   {const Str msg=timeout?message:softWall()?pt("Linear Phase: nesta frequência o Brickwall sai mais suave que a curva"):!aberta?pt("Duplo clique cria banda (Low cut de 20 a 30 Hz)   /   Clique num ponto para editar")
+     :dyn?pt("Arraste a alça colorida para o Range   /   Escape fecha"):pt("Roda: Slope nos cortes, Q nas demais   /   Shift: fino   /   Escape fecha");
+    txt({376,54,520,32},msg,tinta,13);}
+   {const int lag=rack.getLatencySamples();txt({900,54,276,32},Str::fromUTF8("Latência   ")+(lag?Str(lag)+" amostras  ("+Str(1000.*lag/std::max(1.,double(rack.fs)),1)+" ms)":Str("zero")),tinta,13,true,Justification::centredRight);}
+   if(aberta){
+    // lugar fixo: centrada, embaixo; sobe so quando o ponto da banda, ao ser escolhido ou solto, cairia sob ela
+    const bool livre=dyn&&local(Free);const int pw=dyn?1044:(local(Shape)<3?640:470),ph=livre?176:124;
+    const int x0=(W-pw)/2,y0=emCima?126:686-ph;
+    A::bandeja(g,{float(x0),float(y0),float(pw),float(ph)},12,false);
+    abtn({x0+pw-38,y0+8,28,24},"x",-71);
+    abtn({x0+16,y0+12,112,28},local(On)?"Active":"Bypass",b+On,local(On));
+    abtn({x0+16,y0+46,112,28},display(b+Shape),b+Shape);
+    abtn({x0+16,y0+80,112,28},display(b+Chan),b+Chan,true);
+    aknob(x0+196,y0+64,24,b+Freq,"Frequency");
+    if(local(Shape)<3)aknob(x0+306,y0+64,24,b+Gain,"Gain");
+    else if(local(Shape)==3||local(Shape)==4)afield({x0+256,y0+40,100,48},"Slope",b+Slope);
+    if(!((local(Shape)==3||local(Shape)==4)&&local(Slope)))aknob(x0+416,y0+64,24,b+Q,"Q");
+    if(dyn){
+     abtn({x0+474,y0+12,130,28},"Dynamic ON",-15,true);
+     abtn({x0+474,y0+46,130,28},local(Source)?"Sidechain 3/4":"SC   /   Interno",b+Source,local(Source));
+     txt({x0+474,y0+80,130,28},Str((local(prism::Range)>0?1:-1)*rack.gr[s].load(),1)+" dB",0xffc83a,16,true);
+     int keys[]={Thresh,prism::Range,Ratio,Parallel,Atk,Rel,Mode,Free};
+     const char* labels[]={"Threshold","Range","Ratio","Blend","Attack","Release","Detector","Filtro"};
+     for(int k=0;k<8;k++)afield({x0+614+k%4*96,y0+10+k/4*54,92,50},labels[k],b+keys[k]);
+     if(livre){afield({x0+16,y0+124,140,44},"Low cut",b+Low);afield({x0+162,y0+124,140,44},"High cut",b+High);
+      txt({x0+310,y0+128,400,36},"Os cortes afetam apenas o detector",tinta,14);}
+    }else if(local(Shape)<3)abtn({x0+474,y0+44,150,36},"Make Dynamic",-15);
    }
-   if(dyn&&local(Free)){
-    field({25,684,142,49},"Low cut",b+Low);field({175,684,142,49},"High cut",b+High);
-    txt({324,689,435,33},"Os cortes afetam apenas o detector",grey,15);
-   }else if(dyn)txt({20,690,732,34},pt("Arraste a alça colorida para ajustar o Range     /     Q define a largura da banda"),grey,15);
-   else txt({20,690,732,34},timeout?message:softWall()?pt("Linear Phase: nesta frequência o Brickwall sai mais suave que a curva. Zero Latency e Natural seguem a curva"):pt("Duplo clique cria banda (Low cut de 20 a 30 Hz)    /    Roda no ponto: Slope até Brickwall nos cortes, Q nas demais"),grey,15);
-   if(dyn){button({773,690,163,34},"Mix   "+display(Wet),Wet);button({944,690,230,34},"Output   "+display(Output),Output);}
-   else{const int lag=rack.getLatencySamples();txt({860,691,313,34},Str::fromUTF8("Latência   ")+(lag?Str(lag)+" amostras  ("+Str(1000.*lag/std::max(1.,double(rack.fs)),1)+" ms)":Str("zero")),grey,15,true);}
   }else{
    button({238,13,112,35},"Compressor",-8,!scPage);
    button({358,13,125,35},v(RouteSC)?"Sidechain *":"Sidechain",-9,scPage);
@@ -447,7 +496,8 @@ struct Panel:AudioProcessorEditor,private Timer{
     txt({583,619,227,22},pt("FAIXA DE REDUÇÃO"),grey,13,true);
     txt({808,619,160,22},display(b+Q),mint,15,true,Justification::centredRight);
     rect({434,645,522,25},0x253448,3);rect({x1,645,std::max(1,x2-x1),25},0x236557,3);
-    for(int f:{50,100,200,500,1000,2000,5000,10000})txt({int(fpos(f))-20,645,40,25},f<1000?Str(f):Str(f/1000)+"k",white,12);
+    // Rotulo da escala que cairia sob um puxador some (o puxador por cima tirava o contraste do numero).
+    for(int f:{50,100,200,500,1000,2000,5000,10000}){const int px=int(fpos(f));if((px+20>x1-15&&px-20<x1+2)||(px+20>x2-2&&px-20<x2+15))continue;txt({px-20,645,40,25},f<1000?Str(f):Str(f/1000)+"k",white,12);}
     hits.push_back({{418,641,555,36},-33});
     for(int side=0;side<2;side++){
      int x=side?x2:x1;int start=side?x:x-13;
@@ -486,18 +536,19 @@ struct Panel:AudioProcessorEditor,private Timer{
   if(i==-50){presetMenu();return;}
   if(i==-51||i==-52){if(ab.onB!=(i==-52)){ab.toggle(rack);std::fill_n(deleted,N,false);extra=false;}return;}
   if(i==-53){outHold.v=-120;return;}
-  if(i==-19){drag=j+prism::Range;rangeDrag=true;init=v(drag);rack.pars[drag]->beginChangeGesture();return;}
+  if(IS_EQ&&(i==-71||(i==-1&&Box(52,110,1097,580).contains(px(e),py(e))))){aberta=false;return;}
+  if(i==-19){drag=j+prism::Range;rangeDrag=true;init=v(drag);gesto(drag,true);return;}
   if(i==-8||i==-9){extra=false;openSC(i==-9);return;}
   if(IS_EQ&&i==j+Source)extra=!v(i);
   if(i==-17){set(RouteSC,0);return;}
-  if(i==-18){thresholdDrag=true;drag=j+Thresh;rack.pars[drag]->beginChangeGesture();return;}
+  if(i==-18){thresholdDrag=true;drag=j+Thresh;gesto(drag,true);return;}
   if(i==-15){dynamic(j,!local(prism::Range));extra=false;return;}
   if(i==-16){extra=!extra;return;}
   if(scPage){
    if(i==-31||i==-32||i==-33){
     handle=i==-31?j+Freq:i==-32?j+Q:std::abs(px(e)-fpos(v(j+Freq)))<=std::abs(px(e)-fpos(v(j+Q)))?j+Freq:j+Q;
     paired=handle==j+Freq?j+Q:j+Freq;
-    rack.pars[handle]->beginChangeGesture();if(i==-33)slideLimit(px(e));return;
+    gesto(handle,true);if(i==-33)slideLimit(px(e));return;
    }
    if(i==RouteSC){set(RouteSC,px(e)<627?0:px(e)<750?1:2);rack.monitor=-1;return;}
    if(i<=-40){loadSC(-40-i);return;}
@@ -508,7 +559,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   if(i<=-200){
    select(-i-200);extra=false;j=base();
    if(e.mods.isRightButtonDown()){bandMenu(e,j);return;}
-   drag=j+Freq;second=j+Gain;rack.pars[drag]->beginChangeGesture();rack.pars[second]->beginChangeGesture();return;
+   drag=j+Freq;second=j+Gain;gesto(drag,true);gesto(second,true);return;
   }
   if(i<=-20){preset(-i-20);extra=false;return;}
   if(!IS_EQ&&i==j+Rel&&v(j+prism::Grid)){
@@ -544,18 +595,18 @@ struct Panel:AudioProcessorEditor,private Timer{
   if(handle>=0){slideLimit(px(e)+(handle<paired?6:-6));return;}
   if(drag<0)return;
   if(rangeDrag){
-   float amount=std::clamp(init-e.getDistanceFromDragStartY()*H/(8.5f*getHeight()),-24.f,24.f);
+   float amount=std::clamp(init-e.getDistanceFromDragStartY()*H/(11.6f*getHeight()),-24.f,24.f);
    if(std::abs(amount)<.1f)amount=std::copysign(.1f,init);
    auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(amount));
   }else if(thresholdDrag){auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(std::clamp((121-py(e))/4.25,-72.,0.)));}
-  else if(second>=0){auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(20*pow(1000.,std::clamp((px(e)-52)/1096.,0.,1.))));if(local(Shape)<3)rack.pars[second]->setValueNotifyingHost(std::clamp((504-py(e))/408.f,0.f,1.f));}
-  else rack.pars[drag]->setValueNotifyingHost(std::clamp(init-e.getDistanceFromDragStartY()/(e.mods.isShiftDown()?1800.f:240.f),0.f,1.f));
+  else if(second>=0){auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(20*pow(1000.,std::clamp((fino(e).x-52)/1096.,0.,1.))));if(local(Shape)<3)envia(second,std::clamp((yy(-24)-fino(e).y)/(yy(-24)-yy(24)),0.f,1.f));}
+  else envia(drag,std::clamp(init-e.getDistanceFromDragStartY()/(e.mods.isShiftDown()?1800.f:240.f),0.f,1.f));
   repaint();
  }
- void mouseUp(const MouseEvent&)override{for(int i:{drag,second,handle})if(i>=0)rack.pars[i]->endChangeGesture();drag=second=handle=-1;thresholdDrag=rangeDrag=false;}
+ void mouseUp(const MouseEvent&)override{if(IS_EQ&&second>=0)lugar();for(int i:{drag,second,handle})if(i>=0)gesto(i,false);drag=second=handle=-1;thresholdDrag=rangeDrag=false;}
  void mouseDoubleClick(const MouseEvent&e)override{
   int i=hit(e);if(i>=0){auto*p=rack.pars[i];if(!dynamic_cast<AudioParameterChoice*>(p))set(i,p->convertFrom0to1(p->getDefaultValue()));}
-  if(IS_EQ&&i==-1&&Box(52,82,1097,428).contains(px(e),py(e)))addAt(px(e),py(e));
+  if(IS_EQ&&i==-1&&Box(52,110,1097,580).contains(px(e),py(e)))addAt(px(e),py(e));
  }
  float residue=0;int lastWheel=-1;
  void mouseWheelMove(const MouseEvent&e,const MouseWheelDetails&w)override{

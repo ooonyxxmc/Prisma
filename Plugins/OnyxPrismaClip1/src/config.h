@@ -21,9 +21,9 @@
 #define JucePlugin_Desc "Prisma Clip"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010108
-#define JucePlugin_Version 1.1.4
-#define JucePlugin_VersionString "1.1.8"
+#define JucePlugin_VersionCode 0x01010B
+#define JucePlugin_Version 1.1.11
+#define JucePlugin_VersionString "1.1.11"
 #define JucePlugin_Vst3Category "Fx|Dynamics"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 0

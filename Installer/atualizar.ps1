@@ -5,7 +5,7 @@ Atualiza os plugins Prisma por lote. Troca so o que mudou, com backup conferido 
   atualizar.ps1 -Restaurar <lote>       devolve o que havia antes daquele lote (ou "ultimo")
   atualizar.ps1 -Janela                 pergunta antes, com resumo em uma janela
 Codigos de saida: 0 feito ou nada a mudar, 1 erro com tudo como antes, 4 pendente porque um arquivo esta em uso.
-So toca nos oito nomes abaixo e so dentro de -Destino.
+So toca nos nomes Prisma abaixo e so dentro de -Destino.
 
 Cada plugin pode ser um arquivo .vst3 (formato antigo) ou uma pasta .vst3 no formato da Steinberg
 (Contents\x86_64-win\<nome>.vst3). O hash e sempre o do binario. Trocar arquivo por pasta, ou pasta por arquivo,
@@ -27,6 +27,8 @@ $ErrorActionPreference = 'Stop'
 $produtos = [ordered]@{
     'OnyxInton1.vst3' = 'Prisma Autotune'; 'OnyxPrismaComp14.vst3' = 'Prisma Comp'; 'OnyxPrismaEQ14.vst3' = 'Prisma EQ'; 'OnyxPrismaDelay1.vst3' = 'Prisma Delay'
     'OnyxPrismaLimit1.vst3' = 'Prisma Limit'; 'OnyxPrismaClip1.vst3' = 'Prisma Clip'; 'OnyxPrismaReverb1.vst3' = 'Prisma Reverb'; 'OnyxPrismaSaturationTape1.vst3' = 'Prisma Saturation / Tape'
+    'OnyxPrismaAir1.vst3' = 'Prisma Air'
+    'OnyxPrismaDeEsser1.vst3' = 'Prisma De-Esser'
 }
 function Get-Sha($f) { (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }
 function Test-Link($p) { (Test-Path -LiteralPath $p) -and ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) }

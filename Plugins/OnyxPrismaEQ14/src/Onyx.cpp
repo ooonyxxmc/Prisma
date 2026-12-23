@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ritmo.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Engine.h"
 #include "Phase.h"
@@ -20,7 +21,7 @@ struct Rack:AudioProcessor,private AsyncUpdater{
  std::array<RangedAudioParameter*,Total> pars{};
  std::array<std::atomic<float>*,Total> raw{};
  Duck ducks[2];std::atomic<float> reduction[2]{},detector[2]{};std::atomic<int> monitor{-1},page{0};
- Stage st[N];std::atomic<float> gr[N]{},meter[N]{},tempo{120},fs{48000},out{0};
+ Stage st[N];std::atomic<float> gr[N]{},meter[N]{},tempo{120},fs{48000},out{0},lrPk[2]{};
  std::atomic<int> listen{-1},head{0};std::atomic<float> ring[3][8192]{};
  // 5 seconds, 240 peak bins per second. Audio thread publishes complete bins.
  std::atomic<float> trace[3][3][1200]{};std::atomic<int> clockPos{0};
@@ -97,7 +98,8 @@ struct Rack:AudioProcessor,private AsyncUpdater{
  bool isBusesLayoutSupported(const BusesLayout& b)const override{
   auto x=b.getMainInputChannelSet();return (x==AudioChannelSet::stereo()||x==AudioChannelSet::mono())&&x==b.getMainOutputChannelSet()&&b.getChannelSet(true,1).size()<=2;
  }
- void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{
+ prisma::ui::Atividade atividade;
+ void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,buf);
   ScopedNoDenormals lock;
   auto main=getBusBuffer(buf,true,0),sc=getBusBuffer(buf,true,1);int nc=sc.getNumChannels();wired=nc>0;
   Values v{};for(int i=0;i<Total;i++){
@@ -197,6 +199,8 @@ struct Rack:AudioProcessor,private AsyncUpdater{
    detector[u]=std::max(float(d.key.level),detector[u].load()*.91f);
   }
   head=cursor;out=std::max(float(peak),out.load()*.95f);
+  // pico por canal da saida principal, so para o medidor L/R do painel
+  for(int c=0;c<2;c++){const int k=std::min(c,main.getNumChannels()-1);if(k>=0)lrPk[c]=std::max(lrPk[c].load(),main.getMagnitude(k,0,main.getNumSamples()));}
   for(int j=0;j<cnt;j++){int i=ids[j];gr[i]=std::max(float(st[i].change),gr[i].load()*(IS_EQ?0.f:.94f));meter[i]=std::max(float(st[i].level),meter[i].load()*.93f);}
  }
  const String getName()const override{return JucePlugin_Name;}
@@ -213,4 +217,5 @@ AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new Rack;}
 #include "brand.h"
 #undef prism
 #include "painel.h"
+#include "analog.h"
 #include "Panel.h"

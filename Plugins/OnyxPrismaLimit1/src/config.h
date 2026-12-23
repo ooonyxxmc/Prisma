@@ -21,9 +21,9 @@
 #define JucePlugin_Desc "Prisma Limit"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010305
-#define JucePlugin_Version 1.3.0
-#define JucePlugin_VersionString "1.3.5"
+#define JucePlugin_VersionCode 0x010308
+#define JucePlugin_Version 1.3.8
+#define JucePlugin_VersionString "1.3.8"
 #define JucePlugin_Vst3Category "Fx|Dynamics"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 0

@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parent
 JUCE = ROOT / "ThirdParty" / "JUCE-7.0.12"
 SRC = ROOT / "Plugins"
 PLUGINS = ["OnyxPrismaSaturationTape1", "OnyxPrismaEQ14", "OnyxPrismaComp14", "OnyxPrismaLimit1",
-           "OnyxPrismaClip1", "OnyxPrismaReverb1", "OnyxPrismaDelay1", "OnyxInton1"]
+           "OnyxPrismaClip1", "OnyxPrismaReverb1", "OnyxPrismaDelay1", "OnyxInton1",
+           "OnyxPrismaDeEsser1", "OnyxPrismaAir1"]
 MODULES = ["gui_basics", "graphics", "audio_processors", "gui_extra", "core", "audio_basics",
            "data_structures", "events"]
 LIBS = ("winmm wininet ole32 oleaut32 uuid gdi32 comdlg32 comctl32 shlwapi version imm32 dwmapi ws2_32 "

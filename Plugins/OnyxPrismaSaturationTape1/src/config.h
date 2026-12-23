@@ -21,9 +21,9 @@
 #define JucePlugin_Desc "Prisma Saturation / Tape"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010406
-#define JucePlugin_Version 1.4.2
-#define JucePlugin_VersionString "1.4.6"
+#define JucePlugin_VersionCode 0x010409
+#define JucePlugin_Version 1.4.9
+#define JucePlugin_VersionString "1.4.9"
 #define JucePlugin_Vst3Category "Fx|Distortion"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 0

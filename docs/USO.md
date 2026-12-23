@@ -1,6 +1,6 @@
 # Guia de uso do Prisma
 
-## Comandos comuns aos oito
+## Comandos comuns a todos
 
 | Ação | Como |
 |---|---|
@@ -75,8 +75,22 @@
 - **Presets:** mudam só a correção. Tom, escala e notas ficam como você deixou.
 - **Medidores:** IN e OUT, em dBFS.
 
+### Prisma De-Esser
+
+- **Faixa:** ligue **Listen** e arraste as alças Low e High até ouvir só o S. Arrastar o meio move as duas.
+- **Threshold e Range:** baixe o Threshold até o medidor GR mexer só nos S; o Range é o máximo que o S pode perder.
+- **Split ou Wide:** Split reduz só a faixa; Wide reduz o sinal inteiro, útil quando o S tem corpo.
+- **Delta:** toca só o que está sendo tirado. Se aparecer vogal, a faixa está baixa ou o Threshold fundo demais.
+- **Posição:** depois do EQ e antes do Comp, ou depois do Comp se ele estiver puxando o agudo.
+
+### Prisma Air
+
+- **Mid Air** (5 kHz) dá presença; **High Air** (11 kHz) dá ar. Com **Link**, os dois andam juntos.
+- O reforço de cada região diminui sozinho quando ela já chega forte, para não somar aspereza nos S e nos pratos.
+- **Trim** compensa o volume. Com tudo em 0 dB, a saída é igual à entrada.
+
 ## Problemas comuns
 
 - **O plugin não aparece:** confira se o `.vst3` está numa pasta que o host varre e faça uma nova varredura.
 - **O instalador recusa um arquivo em uso:** feche o projeto que usa o plugin e rode de novo. Nada é trocado pela metade.
-- **Voltar à versão anterior:** `Installer\atualizar.ps1 -Restaurar ultimo`.
+- **Voltar à versão anterior:** no Prisma Manager, **Desfazer último**; ou `Installer\atualizar.ps1 -Restaurar ultimo`.

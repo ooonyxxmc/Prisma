@@ -1,6 +1,6 @@
 1 VERSIONINFO
-FILEVERSION 1,6,4,0
-PRODUCTVERSION 1,6,4,0
+FILEVERSION 1,6,6,0
+PRODUCTVERSION 1,6,6,0
 FILEOS 0x40004
 FILETYPE 2
 BEGIN
@@ -14,8 +14,8 @@ BEGIN
    VALUE "FileDescription", "Prisma EQ"
    VALUE "InternalName", "OnyxPrismaEQ14"
    VALUE "OriginalFilename", "OnyxPrismaEQ14.vst3"
-   VALUE "ProductVersion", "1.6.4"
-   VALUE "FileVersion", "1.6.4"
+   VALUE "ProductVersion", "1.6.6"
+   VALUE "FileVersion", "1.6.6"
   END
  END
  BLOCK "VarFileInfo"

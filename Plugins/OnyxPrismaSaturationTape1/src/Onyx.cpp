@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ritmo.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <complex>
 #include "Engine.h"
@@ -29,7 +30,7 @@ struct OxProcessor: AudioProcessor{
  if(i>=Split&&i<First)name+=" "+String(1+i-Split);
  if(i>=Inst&&i<Match)name=(i>=Master?"M ":"I ")+name;
  auto range=NormalisableRange<float>(s.lo,s.hi,isDrive(i)?0.f:s.step);if(i>=Split&&i<First)range.setSkewForCentre(900);
- addParameter(par[i]=new AudioParameterFloat(ParameterID("oxsat"+String(i),1),name,range,s.def,AudioParameterFloatAttributes().withStringFromValueFunction([i](float f,int){return fmt(i,f);}).withValueFromStringFunction([i](const String& t){return rawValue(i,t.replaceCharacter(44,46).getFloatValue());})));
+ addParameter(par[i]=new AudioParameterFloat(ParameterID("oxsat"+String(i),1),name,range,s.def,AudioParameterFloatAttributes().withStringFromValueFunction([i](float f,int){return fmt(i,f);}).withValueFromStringFunction([i](const String& t){const auto& q=spec[i];if(!isDrive(i)&&q.step>0){const int n=int(std::lround((q.hi-q.lo)/q.step))+1;for(int k=0;k<n&&k<4096;k++){const float v=std::min(q.hi,q.lo+float(k)*q.step);if(fmt(i,v).trim().equalsIgnoreCase(t.trim()))return v;}}return rawValue(i,t.replaceCharacter(44,46).getFloatValue());})));
  }}
  const String getName()const override{return JucePlugin_Name;}
  bool acceptsMidi()const override{return false;}bool producesMidi()const override{return false;}
@@ -38,7 +39,8 @@ struct OxProcessor: AudioProcessor{
  int getNumPrograms()override{return 1;}int getCurrentProgram()override{return 0;}void setCurrentProgram(int)override{}
  const String getProgramName(int)override{return String(CharPointer_UTF8("Padr\xc3\xa3o"));}void changeProgramName(int,const String&)override{}
  void prepareToPlay(double sr,int block)override{for(auto& e:pair)e.init(float(sr));live=&pair[0];rate=float(sr);type=-1;cross=1;warm=0;for(auto& s:scratch)s.assign(size_t(std::max(block,512)),0.f);setLatencySamples(24);}void releaseResources()override{}
- void processBlock(AudioBuffer<float>& b,MidiBuffer&)override{
+ prisma::ui::Atividade atividade;
+ void processBlock(AudioBuffer<float>& b,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,b);
  ScopedNoDenormals guard;float v[Count];for(int i=0;i<Count;i++)v[i]=par[i]->get();
  if(isNonRealtime()||v[Type]!=0)live.load()->solo=-1;
  if(!b.getNumChannels())return;
@@ -112,7 +114,8 @@ String explain(int i){
 struct Panel: AudioProcessorEditor,private Timer{
  OxProcessor& fx;int band=1,drag=-1,edit=-1,mark=0;bool chip=false;float start=0;TextEditor field;
  prisma::ui::Hint hint;prisma::ui::Presets presets;prisma::ui::AB ab;prisma::ui::Hold outHold,glueHold;Band shape;
- Colour bg{0xff101419},panel{0xff222838},ink{0xfffbf8ef},grey{0xffacc0c6},mint{0xfff4bf80},gold{0xff84dfec},dark{0xff0d111c};
+ // v10.2: paleta do tema (mint = acento Violeta, gold = Lavanda; onlit = texto sobre tecla acesa)
+ Colour bg=prisma::tema::vazio,panel=prisma::tema::chassi,ink=prisma::tema::texto,grey=prisma::tema::legenda,mint=prisma::tema::ativo,gold=prisma::tema::foco,dark=prisma::tema::vazio,onlit=prisma::tema::texto;
  float mag[242]={};
  float val(int i)const{return fx.par[i]->get();}int mode()const{return int(val(Type));}int count()const{return int(val(Bands));}int id()const{return First+std::min(band,count()-1)*Stride;}
  Panel(OxProcessor&p):AudioProcessorEditor(p),fx(p){setSize(1000,598);startTimerHz(16);addChildComponent(field);field.setJustification(Justification::centred);field.setInputRestrictions(9,"0123456789.,-");field.onReturnKey=[this]{finish(true);};field.onFocusLost=[this]{finish(true);};field.onEscapeKey=[this]{finish(false);};}
@@ -137,6 +140,7 @@ struct Panel: AudioProcessorEditor,private Timer{
  // Onde + Banda divide: o ponto clicado na regiao ou, sem ele, o meio. -1 quando nao cabe.
  int splitAt()const{const int a=edge(band),b=edge(band+1);if(count()>=6||b-a<60)return -1;return mark>=a+30&&mark<=b-30?mark:(a+b)/2;}
  R addChip()const{return {jlimit(28,654,(edge(band)+edge(band+1))/2-159),203,150,24};}R dropChip()const{return addChip().translated(156,0).withWidth(162);}
+ prisma::ui::Ritmo ritmo;
  void timerCallback()override{
 #ifndef PRISMA_PREVIEW
  if(!isShowing())return;
@@ -149,7 +153,7 @@ band=std::min(band,count()-1);
  for(int m=2;m<=2048;m*=2){auto z=std::polar(1.f,-6.2831853f/m);for(int j=0;j<2048;j+=m){std::complex<float>w=1;for(int k=0;k<m/2;k++){auto t=a[j+k+m/2]*w,u=a[j+k];a[j+k]=u+t;a[j+k+m/2]=u-t;w*=z;}}}
  for(int i=0;i<=238;i++){float f=hz(24+i*4)*2048/fx.live.load()->sampleRate.load();float peak=0;for(int j=std::max(1,int(f));j<=std::min(1023,int(f*1.03f)+1);j++)peak=std::max(peak,std::abs(a[j])/512);
  mag[i]=std::max(mag[i]*.87f,jlimit(0.f,1.f,1+Decibels::gainToDecibels(peak)/78));}
- }repaint();}
+ }if(ritmo.pede(prisma::ui::estado(*this,{double(band),double(mode())}),fx.atividade.recente()))repaint();}
  int control(int k)const{
  int v[]={Drive,Dyn,Blend,Level,Pan};
  int ins[]={Push,Tape,Bias,Bass,Roll};
@@ -196,7 +200,7 @@ band=std::min(band,count()-1);
   shape.drive=dbgain(ease(val(a+Drive),spec[a+Drive].hi,val(Soft)));
   auto out=[&](float z){return shape.bend(s,z)+z;};
   float top=1e-6f;for(int k=0;k<=40;k++)top=std::max(top,std::abs(out(-1+k/20.f)));
-  g.setColour(prisma::ui::dim);g.setFont(Font(11.f,Font::bold));g.drawText("CURVA  "+String(j+1),box.withHeight(18).translated(0,3),Justification::centred);
+  g.setColour(prisma::ui::dim);g.setFont(Font(11.f,Font::bold));prisma::ui::texto(g,"CURVA  "+String(j+1),box.withHeight(18).translated(0,3),Justification::centred,prisma::ui::dim);
   const auto in=box.reduced(10).withTrimmedTop(14).toFloat();
   g.setColour(prisma::ui::line);g.drawHorizontalLine(int(in.getCentreY()),in.getX(),in.getRight());g.drawVerticalLine(int(in.getCentreX()),in.getY(),in.getBottom());
   g.setColour(prisma::ui::muted.withAlpha(.6f));g.drawLine(in.getX(),in.getBottom(),in.getRight(),in.getY(),1.f);
@@ -207,50 +211,63 @@ band=std::min(band,count()-1);
  R equalBox(){return {786,504,188,23};}R softBox(){return {786,529,188,23};}
  R tab(int i){return {510+157*i,18,150,39};}
  R option(int i){if(!mode())return {25+i*239,299,233,39};return {25+i*157,299,150,39};}int options(){return mode()?6:4;}
- void paint(Graphics&g)override{
+ void paint(Graphics&g)override{auto cronometro_=ritmo.mede();
  canvas(g,mint,getWidth(),getHeight());
  auto box=[&](R r,Colour c,float rad=7){prisma::ui::boxAuto(g,r,c,rad,{mint,gold},panel,dark);};
- auto txt=[&](String s,R r,float h,Colour c){g.setColour(c);g.setFont(Font(h,Font::bold));g.drawFittedText(s,r,Justification::centred,1,.78f);};
+ auto txt=[&](String s,R r,float h,Colour c){g.setColour(c);g.setFont(Font(h,Font::bold));prisma::ui::texto(g,s,r,Justification::centred,c,.78f);};
  prism(g,mint,21,17,330,"PRISMA    SATURATION / TAPE");
  {const R r=presetBox();box(r,panel);txt(presets.label(),r.withTrimmedRight(22).withTrimmedLeft(8),14,presets.current.isEmpty()?ink:mint);
   Path tri;const float x=float(r.getRight()-18),y=float(r.getCentreY());tri.addTriangle(x-5,y-3,x+5,y-3,x,y+3);g.setColour(grey);g.fillPath(tri);}
- for(int i=0;i<3;i++){box(tab(i),mode()==i?mint:panel);txt(modes[i],tab(i),16,mode()==i?dark:grey);}
- box({24,76,952,207},Colour(0xff101726));
+ for(int i=0;i<3;i++){box(tab(i),mode()==i?mint:panel);txt(modes[i],tab(i),16,mode()==i?onlit:grey);}
+ box({24,76,952,207},prisma::tema::neutro(0xff101726));
  if(!mode()){
  for(int i=0;i<count();i++){int left=edge(i),w=edge(i+1)-left;
  if(w<=0)continue;
- box({left,76,w,207},i==band?mint.withAlpha(.14f):Colour(0x12304552),2);
+ box({left,76,w,207},i==band?mint.withAlpha(.14f):prisma::tema::ativo.withAlpha((juce::uint8)0x12),2);
  if(w>=74)txt(String(i+1)+"   "+styles[int(val(First+i*Stride+Style))],{left+3,83,w-6,23},14,i==band?mint:ink);
  else txt(String(i+1),{left,83,w,23},13,mint);
- if(w>38){txt("Drive  "+fmt(First+i*Stride+Drive,val(First+i*Stride+Drive)),{left+3,107,w-6,18},13,gold);
+ if(w>38){const String valor=fmt(First+i*Stride+Drive,val(First+i*Stride+Drive)),nome="Drive  "+valor; // banda estreita: so o valor
+  const Font fd(13,Font::bold);const String s=fd.getStringWidthFloat(nome)*.9f<=float(w-6)?nome:valor;
+  if(fd.getStringWidthFloat(s)*.9f<=float(w-6))txt(s,{left+3,107,w-6,18},13,gold);
   // nivel que entra na banda, de -48 a 0 dBFS
   const float a=jlimit(0.f,1.f,(prisma::ui::toDb(fx.live.load()->meters[i].load())+48)/48);
-  g.setColour(Colour(0xff070a10));g.fillRoundedRectangle(float(left+8),126.f,float(w-16),4.f,2.f);
+  g.setColour(prisma::tema::neutro(0xff070a10));g.fillRoundedRectangle(float(left+8),126.f,float(w-16),4.f,2.f);
   if(a>0){g.setColour(i==band?mint:gold.withAlpha(.75f));g.fillRoundedRectangle(float(left+8),126.f,(w-16)*a,4.f,2.f);}}}
- for(int f:{20,50,100,200,500,1000,2000,5000,10000,20000}){int x=at(f);g.setColour(Colour(0x335f8390));g.drawVerticalLine(x,131,254);const bool end=f==20||f==20000;txt((end?String(20):f>=1000?String(f/1000)+"k":String(f))+(end?f==20?" Hz":" kHz":""),end?R(f==20?26:930,255,44,20):R(x-18,255,36,20),12,end?ink:grey);}
+ for(int f:{20,50,100,200,500,1000,2000,5000,10000,20000}){int x=at(f);g.setColour(prisma::tema::aro.withAlpha((juce::uint8)0x33));g.drawVerticalLine(x,131,254);const bool end=f==20||f==20000;txt((end?String(20):f>=1000?String(f/1000)+"k":String(f))+(end?f==20?" Hz":" kHz":""),end?R(f==20?26:930,255,44,20):R(x-18,255,36,20),12,end?ink:grey);}
  if(edge(1)>=130)txt(pt("inclui 0–20 Hz"),{28,235,96,17},11,grey);
  Path path;path.startNewSubPath(24,251);for(int i=0;i<=238;i++)path.lineTo(24+i*4,251-mag[i]*119);
  g.setColour(mint);g.strokePath(path,PathStrokeType(1.6f));path.lineTo(976,251);path.closeSubPath();g.setColour(mint.withAlpha(.16f));g.fillPath(path);
- for(int i=1;i<count();i++){int x=edge(i);g.setColour(gold);g.drawVerticalLine(x,77,281);box({x-6,162,12,34},gold,5);R r(jlimit(24,904,x-36),132,72,24);box(r,dark);txt(fmt(Split+i-1,val(Split+i-1)),r,13,gold);}
+ for(int i=1;i<count();i++){int x=edge(i);g.setColour(gold);g.drawVerticalLine(x,77,281);box({x-6,162,12,34},gold,5);}
+ {// rotulos das divisoes: dentro da moldura e sem sobrepor. Apertados, ficam curtos ("8.5k"); sem espaco, ficam os da
+  // banda escolhida e os que cabem. So desenho: o clique continua pela posicao da divisao.
+  const int n=count()-1;std::vector<R> rs;
+  auto monta=[&](int lw){rs.clear();for(int i=1;i<=n;i++)rs.push_back(R(jlimit(26,974-lw,edge(i)-lw/2),132,lw,24));};
+  auto cruza=[&]{for(size_t i=1;i<rs.size();i++)if(rs[i].getX()<rs[i-1].getRight()+2)return true;return false;};
+  monta(72);const bool curto=cruza();if(curto)monta(44);
+  std::vector<R> feitos;auto livre=[&](R r){for(auto& q:feitos)if(r.getX()<q.getRight()+2&&q.getX()<r.getRight()+2)return false;return true;};
+  auto rotulo=[&](int i){const R r=rs[size_t(i-1)];if(!livre(r))return;feitos.push_back(r);const float f=val(Split+i-1);
+   box(r,dark);txt(curto?(f>=1000?String(f/1000.f,f>=10000?0:1)+"k":String(int(f))):fmt(Split+i-1,f),r,13,gold);};
+  for(int i=1;i<=n;i++)if(i==band||i==band+1)rotulo(i);
+  for(int i=1;i<=n;i++)if(i!=band&&i!=band+1)rotulo(i);}
  String opts[]={String(styles[int(val(id()))])+"  +","Solo",val(id()+On)?"Ativa":"Bypass","Reset voz"};
- for(int i=0;i<4;i++){bool sel=i==0||i==1&&fx.live.load()->solo==band||i==2&&val(id()+On);box(option(i),sel?i==1?gold:mint:panel);txt(opts[i],option(i),14,sel?dark:ink);}
+ for(int i=0;i<4;i++){bool sel=i==0||i==1&&fx.live.load()->solo==band||i==2&&val(id()+On);box(option(i),sel?i==1?gold:mint:panel);txt(opts[i],option(i),14,sel?onlit:ink);}
  const int cut=splitAt();if(cut>0){g.setColour(mint.withAlpha(.55f));for(int y=131;y<200;y+=9)g.fillRect(cut,y,1,5);}
  const bool more=cut>0,less=count()>1;
  for(auto r:{addChip(),dropChip()}){box(r,dark,5);g.setColour((r==addChip()?more:less)?mint:panel);g.drawRoundedRectangle(r.toFloat().reduced(.5f),5,1);}
  txt(more?"+ Banda em "+fmt(Split,hz(cut)):count()>=6?pt("+ Banda (máximo 6)"):pt("+ Banda (sem espaço)"),addChip(),13,more?ink:grey);
  txt(less?"- Banda (vai para "+String(band?band:2)+")":String("- Banda"),dropChip(),13,less?ink:grey);
  }else{
- for(int i:{0,1}){float x=137+726*i;g.setColour(dark);g.fillEllipse(x-84,95,168,168);g.setColour(gold);g.drawEllipse(x-78,101,156,156,2);g.drawEllipse(x-27,152,54,54,3);for(int j=0;j<6;j++){float a=j*1.0472f+i*.4f;g.setColour(Colour(0xff55473e));g.fillEllipse(x-18+53*cosf(a),161+53*sinf(a),36,36);}g.setColour(mint);g.fillEllipse(x-9,170,18,18);}
+ for(int i:{0,1})prisma::analog::bobina(g,137.f+726*i,179.f,82.f,-1.5707963f+i*.5f);
  txt(mode()==1?"TAPE    /    INSTRUMENTOS":"TAPE    /    MASTER",{260,100,480,35},21,gold);
  for(int i=0;i<mode();i++){float d=Decibels::gainToDecibels(i?1-fx.live.load()->reduction.load():fx.live.load()->peak.load(),-90.f);txt(i?"GLUE":"OUT",{240,149+i*48,70,22},14,ink);
   if(i)prisma::ui::meterBar(g,juce::Rectangle<float>(319,150+48.f,336,26),-d,glueHold.update(-d),gold,true,12);
   else prisma::ui::meterBar(g,juce::Rectangle<float>(319,150,336,26),d,outHold.v,mint,false,48);
-  txt(i?(d>-.05f?String("0.0 dB"):String(-d,1)+" dB"):d<=-90?"--":String(d,1)+" dBFS",{663,147+i*48,94,24},15,!i&&d>-.5f?Colours::red:ink);}
+  txt(i?(d>-.05f?String("0.0 dB"):String(-d,1)+" dB"):d<=-90?"--":String(d,1)+" dBFS",{663,147+i*48,94,24},15,!i&&d>-.5f?prisma::tema::erro:ink);}
  if(mode()==1)txt(String::fromUTF8("Velocidade   /   Saturação   /   Timbre"),{250,200,500,32},16,grey);
  for(int j=0;j<6;j++){bool active=j<3?int(val(mode()==1?Inst:Master))==j:mode()==2&&int(val(Master+Kind))==j-3;
  box(option(j),active?j<3?mint:gold:panel);
  const char* presets[]={"808","Bateria","Teclas"};
- txt(j<3?speeds[j]:mode()==2?kinds[j-3]:presets[j-3],option(j),15,active?dark:ink);}
+ txt(j<3?speeds[j]:mode()==2?kinds[j-3]:presets[j-3],option(j),15,active?onlit:ink);}
  }
  if(mode())box({24,351,952,140},panel);
  else{
@@ -267,15 +284,15 @@ band=std::min(band,count()-1);
  txt(fmt(i,val(i)),r.withY(mode()?458:465).withHeight(23),16,col);}
  if(!mode())drawCurve(g);
  for(int j=0;j<(mode()?3:4);j++){int i=bottomID(j);box(bottom(j),panel);txt((i==Mix?String("MIX GERAL"):String(spec[i].name).toUpperCase())+"    "+fmt(i,val(i)),bottom(j),16,j==3?mint:ink);}
- box(equalBox(),val(Match)>.5f?mint:panel);txt(String("VOLUME IGUAL    ")+(val(Match)>.5f?"On":"Off"),equalBox(),14,val(Match)>.5f?dark:ink);
- box(softBox(),val(Soft)>.5f?mint:panel);txt(String("DRIVE SUAVE    ")+(val(Soft)>.5f?"On":"Off"),softBox(),14,val(Soft)>.5f?dark:ink);
+ box(equalBox(),val(Match)>.5f?mint:panel);txt(String("VOLUME IGUAL    ")+(val(Match)>.5f?"On":"Off"),equalBox(),14,val(Match)>.5f?onlit:ink);
+ box(softBox(),val(Soft)>.5f?mint:panel);txt(String("DRIVE SUAVE    ")+(val(Soft)>.5f?"On":"Off"),softBox(),14,val(Soft)>.5f?onlit:ink);
  bool hidden=false;if(!mode())for(int j=0;j<count();j++)hidden|=val(First+j*Stride+Feed)>0||val(First+j*Stride+Tilt)!=0;
- for(int k=0;k<2;k++){const bool lit=ab.onB==(k==1);box(abBox(k),lit?mint:panel,6);txt(k?"B":"A",abBox(k),14,lit?dark:grey);}
+ for(int k=0;k<2;k++){const bool lit=ab.onB==(k==1);box(abBox(k),lit?mint:panel,6);txt(k?"B":"A",abBox(k),14,lit?onlit:grey);}
  const R help(110,556,540,35);
  if(hidden)txt("Projeto antigo com Feedback ou Tone ativos   /   Reset voz desliga",help,13,gold);else
  txt(String::fromUTF8(mode()?"Passe o mouse para ver o que cada controle faz   /   Botão direito: digitar ou padrão":"Clique numa região para editar a banda   /   Arraste os cortes   /   Passe o mouse para ver dicas"),help,13,grey);
  {const float d=prisma::ui::toDb(fx.live.load()->peak.load());outHold.update(d);
-  txt(String::fromUTF8("SAÍDA"),{652,559,56,15},11,grey);txt(prisma::ui::dbText(d),{652,573,56,16},13,d>-.5f?Colours::red:ink);
+  txt(String::fromUTF8("SAÍDA"),{652,559,56,15},11,grey);txt(prisma::ui::dbText(d),{652,573,56,16},13,d>-.5f?prisma::tema::erro:ink);
   prisma::ui::meterBar(g,outMeter().toFloat(),d,outHold.v,mint,false,48);}
  prisma::ui::drawHint(g,hint,getLocalBounds(),mint);
  }

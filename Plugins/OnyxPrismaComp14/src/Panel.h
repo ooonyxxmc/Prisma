@@ -3,19 +3,20 @@ struct Panel:AudioProcessorEditor,private Timer{
  int slot=0,handle=-1,paired=-1;
  bool rangeDrag=false;
  int bandColour(int j){
-  constexpr int palette[]={0x63ebce,0xffbd77,0xce9cff,0x6bbaff,0xff829b};
+  constexpr int palette[]={int(prisma::tema::canal::stereo&0xffffff),int(prisma::tema::canal::mid&0xffffff),int(prisma::tema::canal::side&0xffffff),int(prisma::tema::canal::left&0xffffff),int(prisma::tema::canal::right&0xffffff)};
   return palette[int(v(j+Chan))];
  }
- float fpos(float hz){return 612+546*log(hz/20.)/log(1000.);}
- float fromPos(float x){return 20*pow(1000.,std::clamp((x-612.)/546.,0.,1.));}
+ float fpos(float hz){return 520+480*log(hz/20.)/log(1000.);}
+ float fromPos(float x){return 20*pow(1000.,std::clamp((x-520.)/480.,0.,1.));}
  void slideLimit(int x){
   auto*p=rack.pars[handle];float hz=fromPos(x);
   hz=handle<paired?std::min(hz,v(paired)-1):std::max(hz,v(paired)+1);
   p->setValueNotifyingHost(p->convertTo0to1(hz));repaint();
  }
  static constexpr int keyY=519,cutY=582; // centro das duas faixas do Sidechain
- bool scPage=false;float bar[2]{-90,-90},mark[2]{-90,-90};
+ bool scPage=false,curva=true;float bar[2]{-90,-90},mark[2]{-90,-90},inBar[2]{-90,-90};std::vector<int> horizontais;bool horiz=false;
  void openSC(bool open){
+  if(IS_EQ)open=false; // o EQ nao desenha a pagina SC: base() apontaria para o bloco SC no desenho do EQ
   if(open&&!v(RouteSC))set(RouteSC,1);
   scPage=open;rack.page=open?slot+1:0;rack.listen=-1;rack.monitor=-1;repaint();
  }
@@ -43,9 +44,9 @@ struct Panel:AudioProcessorEditor,private Timer{
  static constexpr int W=1200,H=740;
  static constexpr int mint=0x63ebce,gold=0xffbd77,white=0xe7edf8,grey=0x98aac2,bg=0x0c111c,surf=0x192335;
  using C=juce::Colour;
- int accent=IS_EQ?mint:gold;
+ int accent=mint; // v10.2: acento unico Violeta nos dois
  Values alternate{};bool isB=false,stored=false;
- C col(int c){return C(0xff000000u|c);}
+ C col(int c){return prisma::tema::troca(C(0xff000000u|c),{{0x63ebce,prisma::tema::cor::active},{0xffbd77,prisma::tema::cor::focus},{0x80a1df,prisma::tema::cor::muted},{0x94b3f2,prisma::tema::cor::focus},{0x2f4a78,0x3b3352},{0x236557,0x4a2d86},{0x91caff,prisma::tema::cor::active},{0xc93f43,0x9b2c43},{0x473324,0x2c2340},{0x33291f,0x261f36},{0x7eacd4,prisma::tema::cor::rim},{0x87b1d2,prisma::tema::cor::rim},{0xffd9a0,prisma::tema::cor::focus},{0xff6b6b,prisma::tema::cor::clip},{0xff5a5f,prisma::tema::cor::clip},{0xff8075,prisma::tema::cor::clip}});}
  float spectrum[2][1024]{};int pos=0;
  Str message;int timeout=0;
  // v15: dicas, presets por finalidade e A/B.
@@ -67,6 +68,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  Str hintFor(int key){
   auto u=[](const char*t){return Str::fromUTF8(t);};
   switch(key){
+   case -70:return u("Curva de transferência\nMostra ou oculta a curva dourada: entrada contra saída, com joelho, razão do modelo e Range. Arraste o nó para mudar o Threshold.");
    case -60:return u("Presets\nPontos de partida por finalidade: produção, mixagem e masterização. Reset e \"Desfazer preset\" ficam no fim do menu.");
    case -61:case -62:return u("Comparação A/B\nGuarda dois ajustes e alterna entre eles. Na primeira troca, B começa igual a A.");
    case -8:return u("Compressor\nPágina principal: modelo, tempos, threshold e medidores.");
@@ -105,12 +107,18 @@ struct Panel:AudioProcessorEditor,private Timer{
     else if(key==Manual)t=u("BPM usado quando o tempo é manual.");else if(key==Ahead)t=u("Olha alguns ms à frente para pegar o pico (soma latência).");
     else if(key==RouteSC)t=u("Só Comp, só o sidechain, ou os dois.");}
   const bool choice=dynamic_cast<AudioParameterChoice*>(rack.pars[key])!=nullptr;
-  return rack.pars[key]->getName(40)+"   "+display(key)+"\n"+t+(t.isEmpty()?"":"\n")+(choice?u("Clique: escolhe"):u("Arraste: ajusta  ·  Shift: fino  ·  Duplo clique: padrão  ·  Botão direito: digitar"));}
+  return (par(key)?par(key)->getName(40):Str())+"   "+display(key)+"\n"+t+(t.isEmpty()?"":"\n")+(choice?u("Clique: escolhe"):u("Arraste: ajusta  ·  Shift: fino  ·  Duplo clique: padrão  ·  Botão direito: digitar"));}
  void mouseMove(const MouseEvent&e)override{hint.move({px(e),py(e)},drag>=0?Str():hintFor(hit(e)));}
  void mouseExit(const MouseEvent&)override{hint.clear();}
- Panel(Rack&r):AudioProcessorEditor(r),rack(r){slot=std::max(0,r.page.load()-1);scPage=r.page>0;if(!IS_EQ)s=int(v(Order));setSize(W,H);setResizable(true,true);setResizeLimits(840,518,1800,1110);getConstrainer()->setFixedAspectRatio(double(W)/H);startTimerHz(50);hits.reserve(90);}
+ Panel(Rack&r):AudioProcessorEditor(r),rack(r){slot=std::clamp(r.page.load()-1,0,1);scPage=!IS_EQ&&r.page>0;if(!IS_EQ)s=int(v(Order));setSize(W,H);setResizable(true,true);setResizeLimits(840,518,1800,1110);getConstrainer()->setFixedAspectRatio(double(W)/H);startTimerHz(50);hits.reserve(90);}
  ~Panel()override{rack.monitor=-1;rack.listen=-1;}
  float v(int i){return rack.val(i);}
+ // Unico acesso do painel aos parametros: nulo quando o indice sai da tabela ou o parametro nao existe neste plugin
+ // ou modelo (o EQ nao tem Clock, Grid nem os controles do Comp; cada modelo do Comp tem os seus). Ninguem desreferencia pars[] direto.
+ RangedAudioParameter* par(int id){return id>=0&&id<Total?rack.pars[id]:nullptr;}
+ void gesto(int id,bool comeca){if(auto*q=par(id)){if(comeca)q->beginChangeGesture();else q->endChangeGesture();}}
+ void envia(int id,float x01){if(auto*q=par(id))q->setValueNotifyingHost(x01);}
+ void enviaReal(int id,float x){if(auto*q=par(id))q->setValueNotifyingHost(q->convertTo0to1(x));}
  float local(int i){return v(s*Count+i);}
  // Um so controle de saida: ate +12 dB no parametro antigo, o resto no novo.
  float outDb(){return v(Output)+(IS_EQ?0:v(Ext));}
@@ -148,7 +156,11 @@ struct Panel:AudioProcessorEditor,private Timer{
    if(a==5){set(2*Count+Ratio,2);set(2*Count+Atk,30);set(2*Count+Free,1);set(2*Count+prism::Grid,5);set(2*Count+prism::Range,2);set(2*Count+Mode,1);}
   }
  }
+ prisma::ui::Ritmo ritmo;
  void timerCallback()override{
+#ifndef PRISMA_PREVIEW
+ if(!isShowing())return;
+#endif
   if(timeout>0)--timeout;
   if(IS_EQ){
    using Z=std::complex<float>;Z z[2048];int end=rack.head;
@@ -158,8 +170,8 @@ struct Panel:AudioProcessorEditor,private Timer{
     for(int i=0;i<1024;i++)spectrum[c][i]=.84f*spectrum[c][i]+.16f*std::abs(z[i])/512;
    }
   }else{s=int(v(Order));
-   for(int c=0;c<2;c++){bar[c]=std::max(float(db(rack.top[c].exchange(0))),bar[c]-.5f);mark[c]=db(rack.held[c]);}}
-  repaint();
+   for(int c=0;c<2;c++){bar[c]=std::max(float(db(rack.top[c].exchange(0))),bar[c]-.5f);mark[c]=db(rack.held[c]);inBar[c]=std::max(float(db(rack.topIn[c].exchange(0))),inBar[c]-.5f);}}
+  if(ritmo.pede(prisma::ui::estado(*this,{double(timeout>0),double(rack.page.load()),double(curva)}),rack.atividade.recente()))repaint();
  }
  float energy(int c,float hz){
   float y=0;int n=0;for(int i=1;i<1024;i++){float f=i*rack.fs/2048;if(f>hz*.68&&f<hz*1.48){y+=spectrum[c][i]*spectrum[c][i];n++;}}
@@ -179,7 +191,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  int py(const MouseEvent&e){return int(e.y*double(H)/getHeight());}
  float xx(double f){return 52+1096*log(f/20)/log(1000);}
  float yy(double g){return 300-8.5*g;}
- float ty(double d){return 121-4.25*std::clamp(d,-72.,0.);}
+ float ty(double d){return 72-7.65*std::clamp(d,-72.,0.);}
  double bpm(){return v(Clock)?v(Manual):rack.tempo.load();}
  double synced(int j){return prism::release(v(j+prism::Grid),v(j+Rel),bpm()*(fine(j)?2:1));}
  bool fine(int j){return !IS_EQ&&v(j+prism::Grid)>=11&&v(fineOf(j))>0;}
@@ -192,7 +204,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   if(!IS_EQ&&id==Output)return (outDb()>0?"+":"")+Str(outDb(),1)+" dB";
   if(!IS_EQ&&id==j+prism::Grid&&fine(j))return v(id)>11?"1/128 T":"1/128";
   if(!IS_EQ&&id==j+AutoR)return v(id)?"Auto":"Manual";
-  return rack.pars[id]->getCurrentValueAsText();
+  return par(id)?par(id)->getCurrentValueAsText():Str();
  }
  void dynamic(int j,bool on){
   if(on){if(v(j+Shape)>2)set(j+Shape,0);set(j+On,1);if(!v(j+prism::Range))set(j+prism::Range,-4);}
@@ -228,12 +240,12 @@ struct Panel:AudioProcessorEditor,private Timer{
    safe->repaint();
   });
  }
- void paint(Graphics& g)override{
+ void paint(Graphics& g)override{auto cronometro_=ritmo.mede();
   g.addTransform(AffineTransform::scale(getWidth()/float(W),getHeight()/float(H)));
   hits.clear();prisma::ui::backdrop(g,col(accent),W,H);int b=base();
   auto rect=[&](Box r,int c,float rad=7){if(c==surf)prisma::ui::card(g,r,rad,1);else if(c==0x101927)prisma::ui::card(g,r,rad,0);else prisma::ui::tinted(g,r.toFloat(),col(c),rad);};
   auto txt=[&](Box r,Str str,int colour=white,float size=15,bool bold=false,int align=Justification::centred){
-   g.setColour(col(colour));g.setFont(Font(size,bold?Font::bold:Font::plain));g.drawFittedText(str,r,align,1,.75f);};
+   g.setColour(col(colour));g.setFont(Font(size,bold?Font::bold:Font::plain));prisma::ui::texto(g,str,r,align,col(colour),.75f);};
   auto button=[&](Box r,Str label,int id,bool lit=false,int c=0){
    const C tone=col(c?c:accent);prisma::ui::button(g,r.toFloat(),tone,lit);txt(r.reduced(3,0),label,lit?prisma::ui::onLit(tone).getARGB()&0xffffff:white,15,true);hits.push_back({r,id});};
   auto field=[&](Box r,Str label,int id){
@@ -366,132 +378,173 @@ struct Panel:AudioProcessorEditor,private Timer{
    if(dyn){button({773,690,163,34},"Mix   "+display(Wet),Wet);button({944,690,230,34},"Output   "+display(Output),Output);}
    else txt({894,691,279,34},"OUT    "+Str(db(rack.out),1)+" dBFS",rack.out>1?gold:grey,15,true);
   }else{
-   button({238,13,112,35},"Compressor",-8,!scPage);
-   button({358,13,125,35},v(RouteSC)?"Sidechain *":"Sidechain",-9,scPage);
+   // Prisma Analog (v13, P3): historico em todo o visor com a curva de transferencia por cima (mesmo eixo em dB, ocultavel),
+   // medidores IN/GR/OUT a direita e bandeja violeta flutuando sobre a parte baixa do grafico. Os ajustes secundarios ficam em
+   // Detalhes. Ids de clique e funcoes iguais aos da versao anterior.
+   namespace A=prisma::analog;constexpr int ink=0xece6dc,tinta=0xb9adc9,lav=0xc7a6ff,led=0xdf91ff,coral=0xff6b7d,ouro=0xffc83a,menta=0x8fe3c8;
+   horizontais.clear();
+   auto abtn=[&](Box r,Str label,int id,bool lit=false){A::chip(g,r.toFloat(),lit);txt(r.reduced(6,0),label,lit?0xffffff:ink,14,true);hits.push_back({r,id});};
+   auto afield=[&](Box r,Str label,int id){auto*p=rack.pars[id];if(!p)return;A::chip(g,r.toFloat(),false,false);
+    txt(r.withHeight(19).translated(0,3),label,tinta,12,true);txt(r.withTrimmedTop(18),display(id),dynamic_cast<AudioParameterChoice*>(p)?led:ink,15,true);hits.push_back({r,id});};
+   auto aknob=[&](int x,int y,int r,int id,Str name,int tom=ink){auto*p=rack.pars[id];if(!p)return;
+    float amount=p->getValue();if(id==b+Rel&&v(b+prism::Grid))amount=p->convertTo0to1(float(synced(b)));if(id==Output)amount=(outDb()+24)/48;
+    A::knob(g,float(x),float(y),float(r),amount,true,drag==id);
+    txt({x-74,y+r+3,148,20},display(id),tom,15,true);txt({x-74,y+r+22,148,20},name.toUpperCase(),tinta,14,true);hits.push_back({{x-r-14,y-r-8,2*r+28,2*r+52},id});};
+   auto aslider=[&](int x,int y,Str name,int id){auto*p=rack.pars[id];if(!p)return;
+    A::slider(g,{float(x),y-10.f,180.f,20.f},p->getValue());
+    txt({x,y+12,90,18},name.toUpperCase(),tinta,13,true,Justification::centredLeft);txt({x+90,y+12,90,18},display(id),ink,13,true,Justification::centredRight);
+    hits.push_back({{x-4,y-14,188,46},id});horizontais.push_back(id);};
+   const int order=int(v(Order));const bool grid=v(b+prism::Grid)>0,adaptive=!scPage&&!grid&&v(b+AutoR)>0;
+   for(auto q:{juce::Point<float>(10,10),{1190,10},{10,730},{1190,730}})A::parafuso(g,q.x,q.y,4.5f);
+   // cabecalho
    if(scPage){
-    button({508,13,114,35},pt("Só Comp"),RouteSC,!v(RouteSC));
-    button({631,13,114,35},pt("Só SC"),RouteSC,v(RouteSC)==1);
-    button({754,13,122,35},"Comp + SC",RouteSC,v(RouteSC)==2);
-    button({900,13,121,35},"Ouvir envio",-10,rack.monitor==slot);
-    button({1030,13,144,35},"SC Delta",-11,rack.monitor==2);
-    const char* presets[]={"Kick > 808","Kick > Melodia","808 > Melodia","Kick + 808 > Melodia","Split 3 / 4","Voz > Beat"};
-    for(int i=0;i<6;i++)button({20+i*194,61,186,33},presets[i],-40-i);
+    abtn({508,10,114,32},pt("Só Comp"),RouteSC,!v(RouteSC));
+    abtn({631,10,114,32},pt("Só SC"),RouteSC,v(RouteSC)==1);
+    abtn({754,10,122,32},"Comp + SC",RouteSC,v(RouteSC)==2);
+    abtn({900,10,121,32},"Ouvir envio",-10,rack.monitor==slot);
+    abtn({1030,10,144,32},"SC Delta",-11,rack.monitor==2);
    }else{
-    button({512,13,172,35},"Modo     "+display(Order),Order,true);
-    button({835,13,207,35},presets.current.isEmpty()?Str("PRESETS   v"):presets.current+"   v",-60,false);
-    button({1050,13,58,35},"A",-61,!ab.onB);button({1116,13,58,35},"B",-62,ab.onB);
-    button({22,61,101,33},v(b+On)?"Active":"Bypass",b+On,v(b+On));
-    button({134,61,161,33},v(b+Source)?"External   3 / 4":"Internal",b+Source,v(b+Source),mint);
-    button({303,61,133,33},display(b+Chan),b+Chan);
-    button({445,61,112,33},"Delta",Delta,v(Delta),mint);
-    if(v(b+prism::Colour)>0)button({571,61,328,33},pt("Saturação ")+display(b+prism::Colour)+" de projeto antigo   /   Desligar",-51,true,0xffd9a0);
-    else if(v(b+Trim)!=0)button({571,61,328,33},"Ganho do detector "+display(b+Trim)+"   /   Zerar",-52,true,0xffd9a0);
-    if(v(RouteSC)==1)button({911,61,263,33},pt("Só SC    /    Ativar principal"),-17,true,mint);
+    if(v(b+prism::Colour)>0)abtn({244,10,300,32},pt("Saturação ")+display(b+prism::Colour)+" antiga   /   Desligar",-51,true);
+    else if(v(b+Trim)!=0)abtn({244,10,300,32},"Ganho do detector "+display(b+Trim)+"   /   Zerar",-52,true);
+    if(v(RouteSC)==1)abtn({552,10,230,32},pt("Só SC   /   Ativar principal"),-17,true);
+    abtn({790,10,202,32},presets.current.isEmpty()?Str("PRESETS   v"):presets.current+"   v",-60,false);
+    abtn({1000,10,46,32},"A",-61,!ab.onB);abtn({1052,10,46,32},"B",-62,ab.onB);
+    abtn({1104,10,70,32},v(b+On)?"ON":"OFF",b+On,v(b+On));
    }
-   rect({20,105,1008,340},0x111c2b);
-   for(int n=0;n<=72;n+=12){g.setColour(col(0x253448));g.drawHorizontalLine(ty(-n),57,988);
-    txt({20,int(ty(-n))-10,36,20},Str(-n),grey,14);}
+   // visor: historico, escala em dB e curva
+   A::visor(g,{20.f,52.f,1028.f,648.f});
+   g.saveState();g.reduceClipRegion(21,53,1026,646);
+   for(int n=0;n<=72;n+=6){const float yy0=ty(-n);g.setColour(col(n%12?0x1e1730:0x2a2040));g.drawHorizontalLine(int(yy0),58,1000);if(n%12==0&&yy0<440)txt({1006,int(yy0)-10,38,20},Str(-n),tinta,13);}
    int idx=scPage?slot+1:0,h=rack.clockPos.load();
    for(int pass=0;pass<3;pass++){
     Path path;for(int k=0;k<1080;k++){
      float sample=rack.trace[idx][pass][(h+120+k)%1200];
-     float y=pass==2?121+std::min(305.f,sample*12.75f):ty(db(sample));
-     if(!k)path.startNewSubPath(58,y);else path.lineTo(58+k*.86f,y);
+     float y=pass==2?ty(0)+7.65f*std::min(24.f,sample):ty(db(sample));
+     if(!k)path.startNewSubPath(58,y);else path.lineTo(58+k*.87f,y);
     }
-    int c=pass==0?0x80a1df:pass==1?mint:gold;
-    g.setColour(col(c).withAlpha(pass==1?.8f:1.f));g.strokePath(path,PathStrokeType(pass==2?2.3f:1.25f));
-    if(pass!=2){path.lineTo(986,427);path.lineTo(58,427);path.closeSubPath();g.setColour(col(c).withAlpha(.16f));g.fillPath(path);}
+    const int c=pass==0?lav:pass==1?menta:coral;
+    if(pass!=2){Path f=path;f.lineTo(997,ty(-72));f.lineTo(58,ty(-72));f.closeSubPath();g.setColour(col(c).withAlpha(.12f));g.fillPath(f);}
+    else{Path f=path;f.lineTo(997,ty(0));f.lineTo(58,ty(0));f.closeSubPath();g.setColour(col(c).withAlpha(.18f));g.fillPath(f);}
+    g.setColour(col(c).withAlpha(pass==1?.8f:1.f));g.strokePath(path,PathStrokeType(pass==2?2.f:1.3f));
    }
-   for(int n=0;n<=24;n+=6)txt({988,int(121+12.75*n)-10,38,20},Str(n),gold,13);
-   float cap=v(b+prism::Range);
-   float capY=121+12.75f*std::min(24.f,cap);
-   const bool capped=cap<(scPage?24:25);if(capped){
-    g.setColour(col(gold).withAlpha(.86f));for(int k=58;k<980;k+=12)g.drawHorizontalLine(int(capY),k,k+7);
+   float cap=v(b+prism::Range);const float capY=ty(0)+7.65f*std::min(24.f,cap);const bool capped=cap<(scPage?24:25);
+   if(capped){g.setColour(col(coral).withAlpha(.8f));for(int k=58;k<990;k+=12)g.drawHorizontalLine(int(capY),k,k+7);}
+   // curva de transferencia no proprio grafico: entrada no eixo x (-72 a 0 dB), saida no mesmo eixo em dB do historico;
+   // a conta e a estatica do motor (Engine.h): joelho, razao do modelo, Range e acao
+   const float T=v(b+Thresh);
+   auto X=[](double d){return float(58+(d+72)/72*942);};
+   float nx=X(T),ny=ty(T);
+   if(curva&&!scPage){
+    const double K=v(b+Knee),R=order==0?std::array<double,5>{4,8,12,20,30}[size_t(std::clamp(int(v(b+Shape)),0,4))]:order==1?(v(b+Shape)?15.:3.):double(v(b+Ratio));
+    const int modo=order==2?int(v(b+Action)):0;const double rg=std::abs(double(v(b+prism::Range)));
+    auto saida=[&](double in){double over=in-T;if(modo==1||modo==2)over=-over;double want=std::min(rg,prism::knee(over,K)*(1-1/R));
+     if(modo==3)want=rg-std::clamp(.5+over/std::max(1.,K),0.,1.)*rg;if(modo==2)want*=std::clamp((in+82.)/18.,0.,1.);return in-want;};
+    g.setColour(col(0x4a3d5e));for(float d=-72;d<0;d+=3)g.drawLine(X(d),ty(d),X(d+1.5),ty(d+1.5),1);
+    Path curvaP;for(int k=0;k<=144;k++){const double d=-72+k*.5;const float y=ty(saida(d));if(!k)curvaP.startNewSubPath(X(d),y);else curvaP.lineTo(X(d),y);}
+    g.setColour(col(ouro).withAlpha(.22f));g.strokePath(curvaP,PathStrokeType(6));g.setColour(col(ouro));g.strokePath(curvaP,PathStrokeType(2.2f));
+    ny=ty(saida(T));
+    g.setColour(col(ouro).withAlpha(.35f));g.drawVerticalLine(int(nx),ty(0),ty(-72));
    }
-   int y=int(ty(v(b+Thresh)));g.setColour(col(white));g.drawHorizontalLine(y,58,986);
-   Box badge(71,y-14,183,28);rect(badge,white,5);txt(badge,"Threshold   "+display(b+Thresh),bg,15,true);
-   if(capped){Box capBox(770,std::clamp(int(capY)-13,108,415),208,26);
-   rect(capBox,0x473324,5);txt(capBox,"Range   /   max. "+Str(cap,1)+" dB",gold,15,true);}
-   hits.push_back({{55,y-15,934,30},-18});
-   // Saida depois de Dry/Wet e Output. A reducao tem barra e numero proprios.
-   rect({1036,105,144,340},0x111c2b);const bool over=std::max(mark[0],mark[1])>0;
+   const int y=int(ty(T));
+   g.setColour(col(ink).withAlpha(.85f));for(int k=58;k<1000;k+=10)g.drawHorizontalLine(y,k,k+6);
+   if(curva&&!scPage){g.setColour(col(ouro));g.fillEllipse(nx-8,ny-8,16,16);g.setColour(col(0x1c0f2a));g.drawEllipse(nx-8,ny-8,16,16,2);
+    if(thresholdDrag||drag==b+Thresh){g.setColour(col(ouro));g.drawEllipse(nx-12,ny-12,24,24,1.3f);}}
+   g.restoreState();
+   // legendas no alto; o selo do Threshold fica abaixo da linha quando ela encosta no topo, e longe do no da curva
+   txt({62,56,110,18},"Entrada",lav,13,true,Justification::centredLeft);txt({150,56,80,18},pt("Saída"),menta,13,true,Justification::centredLeft);
+   const float red=scPage?rack.reduction[slot].load():rack.gr[int(v(Order))].load();
+   txt({220,56,240,18},(v(b+Source)?Str("Disparo externo 3 / 4   "):Str())+pt("Redução ")+Str(red,1)+" dB",coral,13,true,Justification::centredLeft);
+   {const int by=std::clamp(y<96?y+8:y-34,80,410);int bx=nx<300&&curva&&!scPage?std::max(71,int(nx)+24):71;Box badge(bx,by,183,26);
+    if(!extra){A::chip(g,badge.toFloat(),true);txt(badge,"Threshold   "+display(b+Thresh),0xffffff,14,true);}}
+   if(capped&&!extra){Box capBox(790,std::clamp(int(capY)+6,80,410),200,24);A::chip(g,capBox.toFloat(),false,false);txt(capBox,"Range   /   max. "+Str(cap,1)+" dB",coral,14,true);}
+   hits.push_back({{55,y-14,945,28},-18});
+   if(curva&&!scPage)hits.push_back({{int(nx)-16,int(ny)-16,32,32},-18});
+   if(!scPage)abtn({904,412,90,26},curva?"Curva":"Curva  +",-70,curva);
+   // medidores IN, GR e OUT
+   A::visor(g,{1056.f,52.f,124.f,648.f});const bool over=std::max(mark[0],mark[1])>0;
    auto level=[](float d){return d<=-89?Str("--"):Str(d,1);};
-   rect({1042,109,132,25},over?0xc93f43:surf,5);txt({1042,109,132,25},(over?"EXCESSO  ":"Pico  ")+level(std::max(mark[0],mark[1]))+" dB",white,14,true);hits.push_back({{1042,109,132,25},-50});
-   for(int c=0;c<2;c++){const int x=1046+c*27;rect({x,140,22,284},0x202d40,3);const float at=my(bar[c]);
-    g.setGradientFill(ColourGradient(col(gold),0,my(0),col(mint),0,my(-18),false));g.fillRect(float(x),at,22.f,424-at);
-    if(bar[c]>0){g.setColour(col(0xff5a5f));g.fillRect(float(x),at,22.f,my(0)-at);}
-    if(mark[c]>-60){g.setColour(col(mark[c]>0?0xff8075:white));g.fillRect(float(x),my(mark[c])-1,22.f,2.f);}
-    txt({x-3,424,28,19},c?"R":"L",grey,13,true);}
-   for(int n:{0,-6,-12,-24,-36,-48}){txt({1099,int(my(n))-8,28,16},Str(n),n?grey:white,12);}
-   const float cut=scPage?rack.reduction[slot].load():rack.gr[int(v(Order))].load();
-   rect({1138,140,22,284},0x202d40,3);g.setColour(col(gold));g.fillRect(1138.f,140.f,22.f,std::min(24.f,cut)*11.83f);txt({1120,424,58,19},(cut>=.05f?"-":"")+Str(std::abs(cut),1),gold,13,true);
-   txt({21,450,238,26},v(b+Source)?"Disparo externo   3 / 4":"Entrada",0x94b3f2,15,true);
-   txt({261,450,143,26},pt("Saída"),mint,15,true);
-   float red=scPage?rack.reduction[slot].load():rack.gr[int(v(Order))].load();
-   txt({421,450,257,26},pt("Redução    ")+Str(red,1)+" dB",gold,16,true);
-   if(scPage){
-    button({698,449,123,29},"Banda 1",-12,!slot);button({830,449,123,29},"Banda 2",-13,slot);
-    button({962,449,212,29},v(b+On)?"Banda ativa":"Banda desligada",b+On,v(b+On));
+   {Box pico(1061,57,114,24);A::chip(g,pico.toFloat(),over,true);txt(pico,(over?"EXCESSO ":"Pico ")+level(std::max(mark[0],mark[1])),over?0xffffff:ink,13,true);hits.push_back({pico,-50});}
+   txt({1058,86,36,16},"IN",tinta,12,true);txt({1100,86,32,16},"GR",tinta,12,true);txt({1138,86,40,16},"OUT",tinta,12,true);
+   for(int c=0;c<2;c++){
+    const juce::Rectangle<float> ri(1062.f+c*15,106.f,12.f,568.f),ro(1140.f+c*15,106.f,12.f,568.f);
+    A::leds(g,ri,(prisma::auditoria::medidor(ri,inBar[c],false)+60)/66,col(lav));
+    A::leds(g,ro,(prisma::auditoria::medidor(ro,bar[c],false)+60)/66,col(menta),false,mark[c]>-60?(mark[c]+60)/66:-1);}
+   A::leds(g,{1102.f,106.f,28.f,568.f},std::min(24.f,red)/24,col(0xff9a2e),true);
+   txt({1096,676,40,18},(red>=.05f?"-":"")+Str(std::abs(red),1),coral,12,true);
+   // bandeja
+   A::bandeja(g,{40.f,440.f,988.f,256.f});
+   if(!scPage){
+    aknob(146,522,50,b+Thresh,"Threshold");
+    if(order==2)aknob(290,522,50,b+Ratio,"Ratio");else afield({236,498,108,48},order?"Curva":"Ratio",b+Shape);
+    abtn({356,504,112,36},display(Order)+"   v",Order,true);
+    aknob(536,522,50,b+Atk,"Attack");
+    aknob(680,522,50,b+Rel,grid?"Release / Sync":adaptive?"Release / Auto":order==1?"Release / Opto":"Release",lav);
+    aknob(930,494,26,Wet,"Mix");aknob(930,598,26,Output,"Output",ouro);
+    aslider(72,646,"Knee",b+Knee);aslider(278,646,"Range",b+prism::Range);aslider(484,646,"Lookahead",Ahead);aslider(690,646,"Hold",b+Hold);
    }else{
-   }
-   rect({20,487,1160,126},0x141f30);
-   const int order=int(v(Order));const bool grid=v(b+prism::Grid)>0,adaptive=!scPage&&!grid&&v(b+AutoR)>0;
-   const int step=scPage?133:190,x0=scPage?92:110;
-   dial(x0,551,b+Thresh,"Threshold");
-   if(scPage||order==2)dial(x0+step,551,b+Ratio,"Ratio");
-   else field({x0+step-62,524,124,51},order?"Curva":"Ratio",b+Shape);
-   dial(x0+2*step,551,b+Atk,"Attack");
-   dial(x0+3*step,551,b+Rel,grid?"Release  /  Sync":adaptive?"Release  /  Auto":!scPage&&order==1?"Release  /  Opto":"Release",mint);
-   if(!scPage){dial(870,551,Wet,"Dry / Wet");rect({988,491,180,118},0x33291f);dial(1078,551,Output,"OUTPUT",gold);}
-   else for(int k=0;k<2;k++){
-    // Duas faixas separadas: o que o detector escuta e onde a reducao age.
-    const int lo=b+(k?Freq:Low),hi=b+(k?Q:High),mid=k?cutY:keyY;const bool live=k||v(b+Free);const int tone=k?mint:0x94b3f2;
-    txt({612,mid-30,140,18},display(lo),live?tone:grey,14,true,Justification::centredLeft);
-    txt({752,mid-30,266,18},k?"ONDE REDUZIR":live?"O QUE DISPARA":pt("O QUE DISPARA  /  igual à redução"),white,13,true);
-    txt({1018,mid-30,140,18},display(hi),live?tone:grey,14,true,Justification::centredRight);
-    const int x1=int(fpos(v(live?lo:b+Freq))),x2=int(fpos(v(live?hi:b+Q)));
-    rect({612,mid-11,546,22},0x253448,3);rect({std::min(x1,x2),mid-11,std::max(1,std::abs(x2-x1)),22},k?0x236557:live?0x2f4a78:0x2a3648,3);
-    for(int f:{50,100,200,500,1000,2000,5000,10000})txt({int(fpos(f))-20,mid-11,40,22},f<1000?Str(f):Str(f/1000)+"k",white,12);
-    hits.push_back({{596,mid-15,578,30},k?-33:-36});
-    if(live)for(int side=0;side<2;side++){
-     const int x=side?x2:x1,start=side?x:x-13;
-     rect({start,mid-14,13,28},tone,4);g.setColour(col(bg));g.drawVerticalLine(start+6,mid-7,mid+7);
-     hits.push_back({{start-2,mid-16,17,32},(side?-32:-31)-(k?0:3)});
+    const char* presets[]={"Kick > 808","Kick > Melodia","808 > Melodia","Kick + 808 > Melodia","Split 3 / 4","Voz > Beat"};
+    for(int i=0;i<6;i++)abtn({80+i*152,450,148,28},presets[i],-40-i);
+    aknob(96,530,26,b+Thresh,"Threshold");aknob(196,530,26,b+Ratio,"Ratio");aknob(296,530,26,b+Atk,"Attack");
+    aknob(396,530,26,b+Rel,grid?"Release / Sync":"Release",lav);
+    for(int k=0;k<2;k++){
+     const int lo=b+(k?Freq:Low),hi=b+(k?Q:High),mid=k?cutY:keyY;const bool live=k||v(b+Free);const int tone=k?menta:lav;
+     txt({fpos(20)-4,mid-30,110,18},display(lo),live?tone:tinta,14,true,Justification::centredLeft);
+     txt({fpos(20)+110,mid-30,260,18},k?"ONDE REDUZIR":live?"O QUE DISPARA":pt("O QUE DISPARA  /  igual à redução"),ink,13,true);
+     txt({fpos(20000)-106,mid-30,110,18},display(hi),live?tone:tinta,14,true,Justification::centredRight);
+     const int x1=int(fpos(v(live?lo:b+Freq))),x2=int(fpos(v(live?hi:b+Q))),a0=int(fpos(20)),a1=int(fpos(20000));
+     {prisma::auditoria::Camada faixa;
+      rect({a0,mid-11,a1-a0,22},0x1c1428,3);rect({std::min(x1,x2),mid-11,std::max(1,std::abs(x2-x1)),22},k?0x235a4e:live?0x4a2a70:0x2e2540,3);}
+     for(int f:{50,100,200,500,1000,2000,5000,10000}){const int px=int(fpos(f));if(live&&((px+20>x1-15&&px-20<x1+2)||(px+20>x2-2&&px-20<x2+15)))continue;txt({px-20,mid-11,40,22},f<1000?Str(f):Str(f/1000)+"k",ink,12);}
+     hits.push_back({{a0-16,mid-15,a1-a0+32,30},k?-33:-36});
+     if(live)for(int side=0;side<2;side++){
+      const int x=side?x2:x1,start=side?x:x-13;
+      rect({start,mid-14,13,28},tone,4);g.setColour(col(0x1c0f2a));g.drawVerticalLine(start+6,mid-7,mid+7);
+      hits.push_back({{start-2,mid-16,17,32},(side?-32:-31)-(k?0:3)});
+     }
     }
-   }
-   field({20,625,104,50},"Tempo",Clock);
-   if(v(Clock))field({130,625,104,50},"BPM",Manual);
-   else txt({130,625,104,50},Str(bpm(),1)+" BPM",mint,17,true);
-   field({240,625,112,50},"Sync",b+prism::Grid);
-   if(scPage){
-    field({358,625,112,50},"Entrada",b+Pick);field({476,625,104,50},"Fonte",b+Source);field({586,625,104,50},"Detector",b+Mode);
-    field({696,625,90,50},"Link",b+Link);field({792,625,104,50},"Processar",b+Chan);button({902,625,134,50},"Toda a faixa",-14);
-   }else{
-    if(!grid)field({358,625,112,50},pt("Recuperação"),b+AutoR);else txt({358,625,112,50},"Tempo fixo",mint);
-    field({476,625,124,50},pt("Compensação"),b+Makeup);
-    button({606,625,90,50},"Hard",-53,v(b+Knee)==0);
-    field({702,625,112,50},"Stereo link",b+Link);field({820,625,104,50},"Lookahead",Ahead);field({930,625,106,50},"Detector",b+Mode);
-   }
-   button({1042,625,132,50},extra?"Fechar":"Detalhes",-16,extra);
-   if(extra){
-    if(scPage){field({20,683,150,48},"Range",b+prism::Range);field({178,683,150,48},"Knee",b+Knee);field({336,683,150,48},"Hold",b+Hold);
-     field({494,683,180,48},"Filtro do disparo",b+Free);field({682,683,160,48},"Ganho do envio",b+Trim);
-     txt({850,687,324,39},pt("Padrão: Range 24 dB, Knee 4 dB, Hold 12 ms"),grey,14);}
-    else{field({20,683,150,48},"Range",b+prism::Range);field({178,683,150,48},"Knee",b+Knee);field({336,683,150,48},"Hold",b+Hold);
-     field({494,683,150,48},"Makeup",b+Gain);field({652,683,190,48},"Canal do detector",b+Pick);
-     if(order==2)field({850,683,190,48},pt("Ação"),b+Action);}
-   }else{
+    afield({60,614,104,44},"Entrada",b+Pick);afield({170,614,100,44},"Fonte",b+Source);afield({276,614,104,44},"Detector",b+Mode);
+    afield({386,614,90,44},"Link",b+Link);afield({482,614,104,44},"Processar",b+Chan);abtn({592,614,130,44},"Toda a faixa",-14);
+    afield({728,614,90,44},"Sync",b+prism::Grid);
+    abtn({660,404,110,30},"Banda 1",-12,!slot);abtn({776,404,110,30},"Banda 2",-13,slot);
+    abtn({892,404,104,30},v(b+On)?"Ativa":"Desligada",b+On,v(b+On));
     Str note;
-    if(scPage&&!v(RouteSC))note=pt("SC desligado. Selecione Só SC ou Comp + SC.");
-    else if(scPage&&!v(b+On))note="Ative a banda selecionada.";
-    else if(scPage&&v(b+Source)&&rack.detector[slot]<.00003f)note="Sem sinal externo. Envie o disparador para 3/4.";
-    else if(grid&&synced(b)<15)note="Sync em "+Str(synced(b),1)+pt(" ms: o detector de pico já leva cerca de 3 ms para soltar, então a volta real é um pouco maior.");
-    else if(grid)note="Sync ativo: o tempo segue o BPM   /   Arraste Release para voltar ao tempo manual";
-    else if(adaptive&&order==2)note="Auto: volta em "+Str(int(v(b+Rel)/1.35+.5))+pt(" ms depois de picos curtos e até ")+Str(int(v(b+Rel)/.48+.5))+" ms em trechos comprimidos por muito tempo";
-    else if(adaptive)note=pt("Auto: quanto maior a redução, mais lenta a volta. Em Manual, Release vale sempre o mesmo");
-    else if(!scPage&&order==1)note=pt("Opto tem cauda dupla: a recuperação completa leva várias vezes o valor do Release");
-    else note=scPage?"Arraste as pontas das duas faixas   /   Clique direito para digitar":"Arraste a linha branca ou Threshold   /   Shift para ajuste fino   /   Clique direito para digitar";
-    txt({20,687,1154,39},note,grey,15);
+    if(!v(RouteSC))note=pt("SC desligado. Selecione Só SC ou Comp + SC.");
+    else if(!v(b+On))note="Ative a banda selecionada.";
+    else if(v(b+Source)&&rack.detector[slot]<.00003f)note="Sem sinal externo. Envie o disparador para 3/4.";
+    else note="Arraste as pontas das duas faixas   /   Clique direito para digitar";
+    txt({60,404,590,30},note,ink,14,false,Justification::centredLeft);
+   }
+   // abas na borda de baixo da bandeja
+   abtn({400,705,190,30},scPage?"COMPRESSOR":(v(RouteSC)?"SIDECHAIN  *":"SIDECHAIN"),scPage?-8:-9,false);
+   abtn({600,705,170,30},extra?"FECHAR":"DETALHES",-16,extra);
+   // Detalhes: os ajustes secundarios numa gaveta sobre a parte alta do grafico
+   if(extra){
+    A::bandeja(g,{40.f,92.f,956.f,346.f},14);
+    txt({60,100,300,22},scPage?"DETALHES DO SIDECHAIN":"DETALHES",tinta,14,true,Justification::centredLeft);
+    auto at=[&](int k){return Box(64+k%5*184,128+k/5*58,176,48);};int k=0;
+    afield(at(k++),"Tempo",Clock);
+    if(v(Clock))afield(at(k++),"BPM",Manual);else{Box r=at(k++);A::chip(g,r.toFloat(),false,false);txt(r,Str(bpm(),1)+" BPM",menta,15,true);}
+    if(scPage){afield(at(k++),"Range",b+prism::Range);afield(at(k++),"Knee",b+Knee);afield(at(k++),"Hold",b+Hold);
+     afield(at(k++),"Filtro do disparo",b+Free);afield(at(k++),"Ganho do envio",b+Trim);
+     txt({64,300,912,30},pt("Padrão: Range 24 dB, Knee 4 dB, Hold 12 ms"),tinta,14);}
+    else{
+     afield(at(k++),"Sync",b+prism::Grid);
+     if(!grid)afield(at(k++),pt("Recuperação"),b+AutoR);else{Box r=at(k++);A::chip(g,r.toFloat(),false,false);txt(r,"Tempo fixo",menta,14,true);}
+     afield(at(k++),pt("Compensação"),b+Makeup);
+     afield(at(k++),"Makeup",b+Gain);afield(at(k++),"Stereo link",b+Link);afield(at(k++),"Detector",b+Mode);afield(at(k++),"Canal do detector",b+Pick);
+     {Box r=at(k++);abtn(r,v(b+Knee)==0?"Knee Hard":"Hard",-53,v(b+Knee)==0);}
+     {Box r=at(k++);abtn(r,v(b+Source)?"External   3 / 4":"Internal",b+Source,v(b+Source));}
+     {Box r=at(k++);abtn(r,display(b+Chan),b+Chan);}
+     {Box r=at(k++);abtn(r,"Delta",Delta,v(Delta));}
+     if(order==2)afield(at(k++),pt("Ação"),b+Action);
+     Str note;
+     if(grid&&synced(b)<15)note="Sync em "+Str(synced(b),1)+pt(" ms: o detector de pico já leva cerca de 3 ms para soltar, então a volta real é um pouco maior.");
+     else if(grid)note="Sync ativo: o tempo segue o BPM   /   Arraste Release para voltar ao tempo manual";
+     else if(adaptive&&order==2)note="Auto: volta em "+Str(int(v(b+Rel)/1.35+.5))+pt(" ms depois de picos curtos e até ")+Str(int(v(b+Rel)/.48+.5))+" ms em trechos comprimidos por muito tempo";
+     else if(adaptive)note=pt("Auto: quanto maior a redução, mais lenta a volta. Em Manual, Release vale sempre o mesmo");
+     else if(order==1)note=pt("Opto tem cauda dupla: a recuperação completa leva várias vezes o valor do Release");
+     else note=pt("Arraste a linha ou o nó dourado   /   Shift para ajuste fino   /   Clique direito para digitar");
+     txt({64,302,912,30},note,tinta,14);}
    }
   }
   prisma::ui::drawHint(g,hint,{0,0,W,H},col(accent));
@@ -501,23 +554,24 @@ struct Panel:AudioProcessorEditor,private Timer{
   int i=hit(e),j=base();repaint();hint.clear();
   if(i==-60){presetMenu();return;}
   if(i==-61||i==-62){if(ab.onB!=(i==-62)){ab.toggle(rack);s=int(v(Order));extra=false;}return;}
-  if(i==-19){drag=j+prism::Range;rangeDrag=true;init=v(drag);rack.pars[drag]->beginChangeGesture();return;}
+  if(i==-19){drag=j+prism::Range;rangeDrag=true;init=v(drag);gesto(drag,true);return;}
   if(i==-8||i==-9){extra=false;openSC(i==-9);return;}
   if(IS_EQ&&i==j+Source)extra=!v(i);
   if(i==-17){set(RouteSC,0);return;}
   if(i==-50){clearPeaks();return;}
   if(i==-51||i==-52){set(j+(i==-51?int(prism::Colour):int(Trim)),0);return;}
   if(i==-53){auto*k=rack.pars[j+Knee];set(j+Knee,v(j+Knee)>0?0:k->convertFrom0to1(k->getDefaultValue()));return;}
-  if(i==-18){thresholdDrag=true;drag=j+Thresh;rack.pars[drag]->beginChangeGesture();return;}
+  if(i==-18){thresholdDrag=true;drag=j+Thresh;gesto(drag,true);return;}
   if(i==-15){dynamic(j,!local(prism::Range));extra=false;return;}
   if(i==-16){extra=!extra;return;}
+  if(i==-70){curva=!curva;return;}
   if(scPage){
    if(i<=-31&&i>=-36){
     const bool cut=i>=-33;const int which=cut?i:i+3,lo=j+(cut?Freq:Low),hi=j+(cut?Q:High);
     if(!cut&&!v(j+Free)){set(j+Low,v(j+Freq));set(j+High,v(j+Q));set(j+Free,1);}
     handle=which==-31?lo:which==-32?hi:std::abs(px(e)-fpos(v(lo)))<=std::abs(px(e)-fpos(v(hi)))?lo:hi;
     paired=handle==lo?hi:lo;
-    rack.pars[handle]->beginChangeGesture();if(which==-33)slideLimit(px(e));return;
+    gesto(handle,true);if(which==-33)slideLimit(px(e));return;
    }
    if(i==RouteSC){set(RouteSC,px(e)<627?0:px(e)<750?1:2);rack.monitor=-1;return;}
    if(i<=-40){loadSC(-40-i);return;}
@@ -528,7 +582,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   if(i<=-200){
    select(-i-200);extra=false;j=base();
    if(e.mods.isRightButtonDown()){bandMenu(e,j);return;}
-   drag=j+Freq;second=j+Gain;rack.pars[drag]->beginChangeGesture();rack.pars[second]->beginChangeGesture();return;
+   drag=j+Freq;second=j+Gain;gesto(drag,true);gesto(second,true);return;
   }
   if(i<=-20&&i>=-25){preset(-i-20);extra=false;return;}
   if(!IS_EQ&&i==j+Rel&&v(j+prism::Grid)){
@@ -560,7 +614,8 @@ struct Panel:AudioProcessorEditor,private Timer{
    m.showMenuAsync(PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({e.getScreenX(),e.getScreenY(),1,1}),[safe=SafePointer<Panel>(this),i](int n){if(safe&&n){safe->set(i,n-1);if(i==Order)safe->select(n-1);if(IS_EQ&&i==safe->base()+Shape&&n>=4)safe->dynamic(safe->base(),false);safe->repaint();}});return;
   }
   drag=i;init=p->getValue();p->beginChangeGesture();
-  if(!IS_EQ&&i==Output){init=(outDb()+24)/48;rack.pars[Ext]->beginChangeGesture();}
+  horiz=!IS_EQ&&std::find(horizontais.begin(),horizontais.end(),i)!=horizontais.end();
+  if(!IS_EQ&&i==Output){init=(outDb()+24)/48;gesto(Ext,true);}
  }
  void pickSync(int j,int n){put(fineOf(j),n>12);put(j+prism::Grid,n>12?n-2:n);repaint();}
  void mouseDrag(const MouseEvent&e)override{
@@ -570,16 +625,17 @@ struct Panel:AudioProcessorEditor,private Timer{
    float amount=std::clamp(init-e.getDistanceFromDragStartY()*H/(8.5f*getHeight()),-24.f,24.f);
    if(std::abs(amount)<.1f)amount=std::copysign(.1f,init);
    auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(amount));
-  }else if(thresholdDrag){auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(std::clamp((121-py(e))/4.25,-72.,0.)));}
-  else if(second>=0){auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(20*pow(1000.,std::clamp((px(e)-52)/1096.,0.,1.))));if(local(Shape)<3)rack.pars[second]->setValueNotifyingHost(std::clamp((504-py(e))/408.f,0.f,1.f));}
+  }else if(thresholdDrag){auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(std::clamp((72-py(e))/7.65,-72.,0.)));}
+  else if(second>=0){auto*p=rack.pars[drag];p->setValueNotifyingHost(p->convertTo0to1(20*pow(1000.,std::clamp((px(e)-52)/1096.,0.,1.))));if(local(Shape)<3)envia(second,std::clamp((504-py(e))/408.f,0.f,1.f));}
   else if(!IS_EQ&&drag==Output){
    const float x=std::round(480*std::clamp(init-e.getDistanceFromDragStartY()/(e.mods.isShiftDown()?3600.f:480.f),0.f,1.f))*.1f-24;
-   rack.pars[Output]->setValueNotifyingHost(rack.pars[Output]->convertTo0to1(std::min(x,12.f)));rack.pars[Ext]->setValueNotifyingHost(rack.pars[Ext]->convertTo0to1(std::max(0.f,x-12)));
+   enviaReal(Output,std::min(x,12.f));enviaReal(Ext,std::max(0.f,x-12));
   }
-  else rack.pars[drag]->setValueNotifyingHost(std::clamp(init-e.getDistanceFromDragStartY()/(e.mods.isShiftDown()?1800.f:240.f),0.f,1.f));
+  else if(horiz)envia(drag,std::clamp(init+e.getDistanceFromDragStartX()*W/(getWidth()*(e.mods.isShiftDown()?1440.f:180.f)),0.f,1.f));
+  else envia(drag,std::clamp(init-e.getDistanceFromDragStartY()/(e.mods.isShiftDown()?1800.f:240.f),0.f,1.f));
   repaint();
  }
- void mouseUp(const MouseEvent&)override{if(!IS_EQ&&drag==Output)rack.pars[Ext]->endChangeGesture();for(int i:{drag,second,handle})if(i>=0)rack.pars[i]->endChangeGesture();drag=second=handle=-1;thresholdDrag=rangeDrag=false;}
+ void mouseUp(const MouseEvent&)override{if(!IS_EQ&&drag==Output)gesto(Ext,false);for(int i:{drag,second,handle})if(i>=0)gesto(i,false);drag=second=handle=-1;thresholdDrag=rangeDrag=horiz=false;}
  void mouseDoubleClick(const MouseEvent&e)override{
   int i=hit(e);if(i>=0){auto*p=rack.pars[i];if(!dynamic_cast<AudioParameterChoice*>(p))set(i,p->convertFrom0to1(p->getDefaultValue()));}
   if(IS_EQ&&i==-1&&Box(52,82,1097,428).contains(px(e),py(e)))addAt(px(e),py(e));

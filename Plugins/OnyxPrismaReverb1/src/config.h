@@ -21,9 +21,9 @@
 #define JucePlugin_Desc "Prisma Reverb"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010505
-#define JucePlugin_Version 1.5.1
-#define JucePlugin_VersionString "1.5.5"
+#define JucePlugin_VersionCode 0x010508
+#define JucePlugin_Version 1.5.8
+#define JucePlugin_VersionString "1.5.8"
 #define JucePlugin_Vst3Category "Fx|Reverb"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 0

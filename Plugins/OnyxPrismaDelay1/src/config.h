@@ -21,9 +21,9 @@
 #define JucePlugin_Desc "Prisma Delay"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010206
-#define JucePlugin_Version 1.2.2
-#define JucePlugin_VersionString "1.2.6"
+#define JucePlugin_VersionCode 0x010209
+#define JucePlugin_Version 1.2.9
+#define JucePlugin_VersionString "1.2.9"
 #define JucePlugin_Vst3Category "Fx|Delay"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 0

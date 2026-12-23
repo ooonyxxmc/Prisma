@@ -9,10 +9,17 @@
 namespace it {
 using std::clamp;
 constexpr double pi=3.141592653589793;
-enum {Style,Key,Map,Voice,Low,High,Speed,Slide,Amount,Tol,Hold,Vib,VDepth,Formant,Ref,Level,Enable,Link,Group,Listen,ToneVol,Target,Learn,KeyOct,SpeedFX,SlideFX,AmountFX,TolFX,HoldFX,VibFX,VDepthFX,FormantFX,Keys,Octaves=Keys+12,Fine=Octaves+128,Count}; // Fine entrou na 1.1.0: 0 = som antigo
+enum {Style,Key,Map,Voice,Low,High,Speed,Slide,Amount,Tol,Hold,Vib,VDepth,Formant,Ref,Level,Enable,Link,Group,Listen,ToneVol,Target,Learn,KeyOct,SpeedFX,SlideFX,AmountFX,TolFX,HoldFX,VibFX,VDepthFX,FormantFX,Keys,Octaves=Keys+12,Fine=Octaves+128,SpeedSync,SlideSync,SpeedSyncFX,SlideSyncFX,Count}; // Fine entrou na 1.1.0, Sync na 1.5.0: 0 = som antigo
 enum {BaseCount=Fine};
+// Sync (1.5.0): Speed e Transition em fracao de compasso, 240000 / BPM / divisor ms, tercinas x 2/3, sem pontuadas.
+// 0 = ms livre. Sem BPM do host vale o ms do botao.
+inline constexpr const char* syncNames="Off|1/4|1/8|1/16|1/32|1/64|1/128|1/8T|1/16T|1/32T|1/64T|1/128T";
+inline double syncMs(int d,double bpm){constexpr int den[]={0,4,8,16,32,64,128,8,16,32,64,128};if(d<=0||d>11||!(bpm>=20&&bpm<=999))return -1;
+ return clamp(240000/bpm/den[d]*(d>=7?2./3:1.),.1,800.);}
 struct Settings{
  float v[Count]{};
+ // Troca Speed e Transition do banco ativo pelo tempo da divisao escolhida.
+ void tempo(double bpm){const bool fx=v[Style]!=0;for(int j=0;j<2;j++){const double ms=syncMs(int(v[(fx?SpeedSyncFX:SpeedSync)+j]),bpm);if(ms>0)v[bank(Speed+j)]=float(ms);}}
  int bank(int i)const{return v[Style]&&i>=Speed&&i<=Formant?i+SpeedFX-Speed:i;}
  double get(int i)const{return v[bank(i)];}
  int degree(int n)const{return (n+120-int(v[Key]))%12;}
@@ -121,8 +128,11 @@ struct Resonance{
   }
   if(++tick%3)return;
   if(enabled){
-   auto*p=t.x+t.index+2048-216;double r[15]{};
-   for(int j=0;j<=14;j++)for(int i=j;i<216;i++)r[j]+=p[i]*p[i-j];
+   // Quadro de 384 amostras decimadas (32 ms) com janela de Hann: o quadro de 216 sem janela fazia o envelope pulsar com o periodo
+   // da voz, e a compensacao somava ruido modulado (-46 dB; com Hann 384, -53 dB, igual ao Formant desligado). Rodada 038.
+   constexpr int L=384;static const auto hann=[]{std::array<double,L> w{};for(int i=0;i<L;i++)w[i]=.5-.5*cos(2*pi*(i+.5)/L);return w;}();
+   const auto*p0=t.x+t.index+2048-L;double r[15]{},p[L];for(int i=0;i<L;i++)p[i]=p0[i]*hann[i];
+   for(int j=0;j<=14;j++)for(int i=j;i<L;i++)r[j]+=p[i]*p[i-j];
    double err=r[0]*1.004+1.e-9;
    for(int i=1;i<=14;i++){
     double val=r[i],prev[15];for(int j=1;j<i;j++){prev[j]=coeff[j];val+=coeff[j]*r[i-j];}
@@ -202,28 +212,37 @@ struct Shift{
 struct Engine{
  Tracker tracker;Shift shift;Resonance form;
  double sr=48000,frequency=0,note=0,goal=0,ratio=1,strength=0,amount=0,centre=0,detune=0,slowPitch=0,level=1,fade=0,step=0,tonePhase=0,toneGain=0,toneHz=440;
- double since=0,drift=0,prevRaw=0;int motion=0,jump=0,settled=0;int target=-1,pending=-1,wait=0,lost=0,lock=0;double conf=0,lastRaw=0;
+ double since=0,drift=0,hS=1,uS=0,dS=0,prevRaw=0;int motion=0,jump=0,settled=0;int target=-1,pending=-1,wait=0,lost=0,lock=0;double conf=0,lastRaw=0;
  // Correct Pitch: a correcao segue o centro da nota, e o movimento curto da voz passa inteiro. O centro e uma media em que os trechos
  // parados pesam mais; enquanto a voz se move, a correcao fica onde estava e so anda quando a nota nova assenta.
  double weight=0,hold=0,edge=0,past=0,older=0,turn=0;int way=0,swings=0;
  // Vibrato: idas e voltas regulares entre 55 e 150 ms. Com duas seguidas, o meio entre os extremos diz qual e a nota.
  void sway(){
   turn+=step;
-  if(!way){way=1;edge=past=older=note;}
+  if(!way){way=1;edge=past=older=note;held=0;}
+  if(held<256)trail[held++]=note;
   if((note-edge)*way>0){edge=note;turn=std::min(turn,400.);last=turn;}
   else if((edge-note)*way>.1){
    const double half=last,size=std::abs(edge-past);
-   swings=half>=55&&half<=150&&size>.2&&size<2.6?std::min(swings+1,6):0;
+   // Ida e volta lenta (meio periodo de 150 a 400 ms, ate 0,8 semitom) e expressao, nao desafinacao: tres seguidas e o centro
+   // vira o meio dos extremos, como no vibrato. Uma deriva nao tem viradas e continua corrigida. Trinado de semitom fica de fora.
+   // Trinado nao e vibrato: a voz para nas notas. Numa senoide, 51% do meio periodo fica a menos de 15% da amplitude de um
+   // extremo; num trinado, 75% ou mais. Acima de 68% (e de 0,7 semitom) a ida e volta e troca de nota.
+   int near=0;for(int i=0;i<held;i++)near+=std::abs(trail[i]-edge)<.15*size||std::abs(trail[i]-past)<.15*size;
+   const bool plateau=size>.7&&held>8&&near>.68*held;held=0;
+   const bool fast=half>=55&&half<=150&&size>.2&&size<2.6&&!plateau,slow=!fast&&half>150&&half<=400&&size>.15&&size<.8;
+   swings=fast?std::min(swings+1,6):0;slows=slow?std::min(slows+1,6):0;
    older=past;past=edge;turn-=last;last=turn;edge=note;way=-way;
   }
-  if(turn>190)swings=0;
+  if(turn>190)swings=0;if(turn>450)slows=0;
  }
  double last=0;
- bool swaying()const{return swings>=3&&std::abs(note-middle())<.75*std::abs(past-older)+.25;} // saiu da faixa: e nota nova
+ int slows=0,held=0;double trail[256]{};
+ bool swaying()const{return (swings>=3||slows>=3)&&std::abs(note-middle())<.75*std::abs(past-older)+.25;} // saiu da faixa: e nota nova
  double middle()const{return .5*(past+older);}
  void init(double fs){
-  sr=fs;weight=hold=edge=past=older=turn=last=0;way=swings=0;tracker.start(fs);shift.start(fs);form.start(fs);
-  prevRaw=0;motion=jump=settled=0;target=pending=-1;wait=lost=lock=0;frequency=note=goal=centre=amount=strength=detune=slowPitch=conf=lastRaw=tonePhase=toneGain=0;
+  sr=fs;weight=hold=edge=past=older=turn=last=0;way=swings=slows=0;tracker.start(fs);shift.start(fs);form.start(fs);
+  prevRaw=0;hS=1;uS=dS=0;motion=jump=settled=0;target=pending=-1;wait=lost=lock=0;frequency=note=goal=centre=amount=strength=detune=slowPitch=conf=lastRaw=tonePhase=toneGain=0;
   fade=1-exp(-1600/sr);ratio=level=1;step=tracker.hop*1000./tracker.rate;
  }
  void update(const Settings&p,int forced){
@@ -255,7 +274,7 @@ struct Engine{
   if(fresh||std::abs(raw-note)>1.1){note=raw;if(fresh)drift=0;}else {const double was=note;note+=coef(hard?1.:std::abs(drift)>40.&&!fresh?2.:4.)*(raw-note);drift+=coef(5)*((note-was)/step*1000-drift);}
   if(!fresh&&std::abs(raw-prevRaw)>.15)motion=20;else if(motion>0)--motion;
   prevRaw=raw;shift.moving=motion>0;
-  if(hard||fresh){way=swings=0;turn=last=0;}
+  if(hard||fresh){way=swings=slows=0;turn=last=0;}
   if(!hard)sway();
   int k;double aim=p.seek(!hard&&swaying()?centre:note,forced,k);
   if(k<0||!p.v[Enable]||p.get(Amount)<=0){
@@ -275,15 +294,32 @@ struct Engine{
   const double depth=p.get(Vib)?p.get(VDepth)*.01:0,ms=lock>0?p.get(Slide)*.20:p.get(Speed);
   if(lock>0)lock--;
   if(!hard){
-   const double span=clamp(p.get(Speed)*10.,20.,400.);
+   // Janela do centro: dez vezes a Speed, de 2 a 400 ms. Com piso de 20 ms a Speed rapida (0,1 ms) nao chegava ao centro, que ficava
+   // atras da voz no ataque e corrigia demais ou de menos (voz real, 22/12/2026).
+   const double span=clamp(p.get(Speed)*10.,2.,400.);
    if(fresh){weight=0;hold=goal-note;detune=clamp(hold,-12.,12.);}
-   else if(changed||(!swaying()&&std::abs(note-centre)>.65)){centre=note;weight=0;hold=detune*.5;}
-   if(!swaying()&&!fresh&&std::abs(drift)>25.){centre=note;weight=0;hold-=hold*coef(25.);}
+   bool restart=fresh||changed;
+   if(!fresh&&(changed||(!swaying()&&std::abs(note-centre)>.65))){centre=note;weight=0;hold=detune*.5;restart=true;}
+   if(!swaying()&&!fresh&&std::abs(drift)>25.){centre=note;weight=0;hold-=hold*coef(25.);restart=true;}
    if(swaying()&&pending<0){centre+=coef(60)*(middle()-centre);weight=std::max(weight,60.);}
    else if(pending<0){const double still=step/(1+drift*drift/225.);weight+=still;centre+=std::min(1.,still/std::min(weight,span))*(note-centre);}
-   since=fresh||changed?0:since+step;
-   const double sure=forced>=0?1:weight/(weight+5.),want=hold+sure*(goal-centre-hold)+(depth-1)*(note-centre);
-   if(!fresh)detune+=coef(ms)*(clamp(want,-12.,12.)-detune);
+   // Tempo na nota: volta a zero junto com o peso (troca de nota, salto de mais de 0,65 semitom do centro, glide). Sem isso a
+   // confianca ficava alta no meio do glide e puxava a voz para a nota antiga ate a troca (Voz 2, 1:23,5: +79 e -93 cents).
+   since=restart?0:since+step;
+   // Confianca na nota: cresce com o tempo parado (preserva o glide) ou com o tempo na nota, na escala de Transition/4. A Speed fica
+   // fora: ela ja e a constante de tempo da correcao, e entrar aqui tambem somava atraso as Speeds altas (controles_inton, 1.5.0).
+   // So o tempo parado deixava a voz que nunca para (rap melodico, ornamentos) quase sem correcao.
+   const double T=clamp(p.get(Slide)*.25,2.,400.),sure=forced>=0?1:std::max(weight/(weight+5.),since/(since+T)),want=hold+sure*(goal-centre-hold)+(depth-1)*(note-centre);
+   // Estados vocais (1.5.0): modelo de Markov de 3 estados sobre a velocidade da altura (st/s): parado, subindo, descendo.
+   // Subir e descer so passam por parado, entao a oscilacao (que troca de sinal) nao vira glide, e o glide lento acumula.
+   // A correcao vale na proporcao da chance de a voz estar parada: no glide ela nao puxa para a nota antiga (Voz 2, 1:23,5;
+   // 280 transicoes de Mi menor: 10 disparos -> 0), e a nota parada continua corrigida com a Speed pedida.
+   {auto g=[](double x,double m,double s){const double z=(x-m)/s;return std::exp(-.5*z*z)/s;};
+    const double eh=g(drift,0,14),eu=drift>0?g(drift,30,15):1e-9,ed=drift<0?g(drift,-30,15):1e-9;
+    const double h=(hS*.995+(uS+dS)*.15)*eh,u=(hS*.0025+uS*.85)*eu,d=(hS*.0025+dS*.85)*ed,s=h+u+d+1e-30;
+    hS=h/s;uS=u/s;dS=d/s;if(fresh||swaying()){hS=1;uS=dS=0;}}
+   const double still=hold+(want-hold)*hS;
+   if(!fresh)detune+=coef(ms)*(clamp(still,-12.,12.)-detune);
   }else{
   centre+=coef(42)*(note-centre);
   slowPitch+=coef(7)*(note-slowPitch);

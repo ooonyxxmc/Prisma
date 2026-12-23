@@ -1,0 +1,29 @@
+{
+  "version": "10.2",
+  "colors": {
+    "void": "#08070D",
+    "panel": "#15121F",
+    "raised": "#252033",
+    "rim": "#87799D",
+    "brand": "#7135DA",
+    "active": "#B18AFF",
+    "focus": "#D8C5FF",
+    "text": "#F6F3FF",
+    "muted": "#BEB4D1",
+    "warn": "#FFC170",
+    "clip": "#FF738C"
+  },
+  "material": {
+    "light": "upper-left",
+    "grainOpacity": 0.025,
+    "knobSweepDegrees": 270,
+    "focusRingPx": 2
+  },
+  "eq": {
+    "stereo": "#82ACFF",
+    "mid": "#FFCE7C",
+    "side": "#B18AFF",
+    "left": "#70E1BD",
+    "right": "#FFA6D7"
+  }
+}
