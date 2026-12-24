@@ -33,8 +33,8 @@ inline const std::vector<Produto>& produtos() {
     static const std::vector<Produto> l = {
         {L"OnyxInton1.vst3", L"Prisma Autotune"}, {L"OnyxPrismaComp14.vst3", L"Prisma Comp"}, {L"OnyxPrismaEQ14.vst3", L"Prisma EQ"},
         {L"OnyxPrismaDelay1.vst3", L"Prisma Delay"}, {L"OnyxPrismaLimit1.vst3", L"Prisma Limit"}, {L"OnyxPrismaClip1.vst3", L"Prisma Clip"},
-        {L"OnyxPrismaReverb1.vst3", L"Prisma Reverb"}, {L"OnyxPrismaSaturationTape1.vst3", L"Prisma Saturation / Tape"},
-        {L"OnyxPrismaAir1.vst3", L"Prisma Air"}, {L"OnyxPrismaDeEsser1.vst3", L"Prisma De-Esser"}};
+        {L"OnyxPrismaReverb1.vst3", L"Prisma Reverb"}, {L"OnyxPrismaSaturationTape1.vst3", L"Prisma Saturation"},
+        {L"OnyxPrismaAir1.vst3", L"Prisma Air"}, {L"OnyxPrismaDeEsser1.vst3", L"Prisma De-Esser"}, {L"OnyxPrismaTape1.vst3", L"Prisma Tape"}};
     return l;
 }
 inline const Produto* produto(const wstring& arquivo) {

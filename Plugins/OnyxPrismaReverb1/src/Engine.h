@@ -6,10 +6,11 @@
 #include "Read.h"
 #include "Halfband.h"
 namespace ox {
-enum {Type, Size, Pre, Decay, Time, Amount, Low, Mid, High, Comp, Rate, Phaser, Drive, In, Out, Mix, Manual, Width, Diffuse, Depth, Damping, Duck, Early, Return, LowHz, Clean, Dense, Count};
+enum {Type, Size, Pre, Decay, Time, Amount, Low, Mid, High, Comp, Rate, Phaser, Drive, In, Out, Mix, Manual, Width, Diffuse, Depth, Damping, Duck, Early, Return, LowHz, Clean, Dense, RevOn, RevDecay, RevTone, RevOver, RevLevel, RevStart, RevEnd, Count};
 constexpr int BaseCount=Return; // parametros da 1.1.0, gravados por posicao
 struct Spec { const char* name; float lo,hi,def,step; };
-constexpr Spec spec[]={{"Type",0,5,3,1},{"Size",0,2,1,1},{"Pre-delay",0,10,4,1},{"Decay",0,13,9,1},{"Time",50,200,100,1},{"Amount",0,100,100,1},{"Lows",-50,50,-50,1},{"Mids",-50,50,-5,1},{"Highs",-50,50,7,1},{"Comp",0,100,12,1},{"Rate",0,20,.25,.01},{"Phaser",0,100,0,1},{"Dist",0,100,0,1},{"Input",-18,18,0,.1},{"Output",-18,18,0,.1},{"Mix",0,100,18,1},{"BPM fallback",30,300,120,.1},{"Width",0,160,105,1},{"Diffusion",0,100,78,1},{"Mod depth",0,100,16,1},{"Damping",0,100,32,1},{"Duck",0,100,22,1},{"Early",0,100,38,1},{"Retorno",0,1,0,1},{"Low freq",0,1,1,1},{"Dist clean",0,1,1,1},{"Denso",0,1,0,1}};
+constexpr Spec spec[]={{"Type",0,5,3,1},{"Size",0,2,1,1},{"Pre-delay",0,10,4,1},{"Decay",0,13,9,1},{"Time",50,200,100,1},{"Amount",0,100,100,1},{"Lows",-50,50,-50,1},{"Mids",-50,50,-5,1},{"Highs",-50,50,7,1},{"Comp",0,100,12,1},{"Rate",0,20,.25,.01},{"Phaser",0,100,0,1},{"Dist",0,100,0,1},{"Input",-18,18,0,.1},{"Output",-18,18,0,.1},{"Mix",0,100,18,1},{"BPM fallback",30,300,120,.1},{"Width",0,160,105,1},{"Diffusion",0,100,78,1},{"Mod depth",0,100,16,1},{"Damping",0,100,32,1},{"Duck",0,100,22,1},{"Early",0,100,38,1},{"Return",0,1,0,1},{"Low freq",0,1,1,1},{"Dist clean",0,1,1,1},{"Dense",0,1,0,1},
+ {"Reverse",0,1,0,1},{"Reverse decay",.5,16,6,.1},{"Reverse tone",-100,100,0,1},{"Reverse overlap",0,100,30,1},{"Reverse level",-24,12,0,.1},{"Reverse start",0,100,0,.1},{"Reverse end",0,100,100,.1}}; // so o Reverso.h usa
 constexpr float legacy(int i){return i==LowHz||i==Clean?0:spec[i].def;} // estado sem o parametro: Low em 60 Hz, como ate a 1.2.0, e Dist como ate a 1.3.0
 constexpr float pred[]={0,1.f/48,1.f/32,1.f/24,1.f/16,1.f/12,1.f/8,1.f/6,1.f/4,1.f/3,1.f/2};
 constexpr float beats[]={1.f/6,.25f,1.f/3,.5f,2.f/3,1,4.f/3,2,8.f/3,4,16.f/3,8,32.f/3,16};

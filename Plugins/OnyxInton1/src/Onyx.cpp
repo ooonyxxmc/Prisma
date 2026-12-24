@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ritmo.h"
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "desvio.h"
 #include "Inton.h"
 using namespace juce;
 using namespace it;
@@ -30,12 +31,12 @@ struct Processor:AudioProcessor,private Timer{
   menu(Style,"Mode","Correct Pitch|Hard Tune");
   menu(Key,"Key","C|C#|D|D#|E|F|F#|G|G#|A|A#|B");
   StringArray list;for(auto&x:scales)list.add(x.name);menu(Map,"Scale",list.joinIntoString("|"));
-  menu(Voice,"Range","Wide|Bass|Baritone|Tenor|Alto|Mezzo|Soprano|All|Custom");
+  menu(Voice,"Range","Wide|Bass|Baritone|Tenor|Alto|Mezzo|Soprano|All|Custom",7); // 2.1: instancia nova abre em All
   f(Low,"Min Hz",55,1200,63,1," Hz",250);f(High,"Max Hz",55,1200,1170,1," Hz",350);
   for(int j=0;j<2;j++){
    int k=j?SpeedFX:Speed;Str pre=j?"FX ":"Correct ";
-   f(k,pre+"Speed",.1,800,j?.1:15,.1," ms",24);
-   f(k+1,pre+"Note Transition",.1,800,j?.1:120,.1," ms",85);
+   f(k,pre+"Speed",.1,800,j?.1:5,.1," ms",24); // 2.1: instancia nova abre em 5 / 40 ms (antes 15 / 120), mais perto da nota nas vozes reais
+   f(k+1,pre+"Note Transition",.1,800,j?.1:40,.1," ms",85);
    f(k+2,pre+"Correction",0,100,100,.1,"%");
    f(k+3,pre+"Tolerance",0,40,j?0:12,1," ct");
    f(k+4,pre+"Tolerance time",0,300,j?0:38,1," ms",45);
@@ -48,7 +49,7 @@ struct Processor:AudioProcessor,private Timer{
   menu(Group,"Group octaves","Single|All",1);menu(Listen,"Reference tone","Off|On");f(ToneVol,"Tone gain",-48,-6,-24,1," dB");
   menu(Target,"Target pitch","Off|On");menu(Learn,"MIDI Learn","Off|On");f(KeyOct,"Keyboard octave",1,5,3,1);
   for(int i=0;i<140;i++)menu(Keys+i,i<12?"Group "+Str(nn[i]):"Note "+named(i-12),"Scale|Allow|Block|Up|Down|Bypass");
-  menu(Fine,"Formant fino","Off|On");
+  menu(Fine,"Formant fino","Off|On",1); // 2.1: Formant e Fino ligados e sem botao; projeto antigo mantem o que gravou
   // 1.5.0: Sync por banco, no fim (projetos antigos ficam em Off = ms livre).
   menu(SpeedSync,"Correct Speed sync",syncNames);menu(SlideSync,"Correct Note Transition sync",syncNames);
   menu(SpeedSyncFX,"FX Speed sync",syncNames);menu(SlideSyncFX,"FX Note Transition sync",syncNames);
@@ -63,11 +64,13 @@ struct Processor:AudioProcessor,private Timer{
   if(p.v[High]<p.v[Low])std::swap(p.v[High],p.v[Low]);
   return p;
  }
- void prepareToPlay(double sr,int)override{engine.init(sr);setLatencySamples(engine.shift.delay);bins=serial=0;midiKey=-1;std::fill_n(notes,128,0);write=0;for(auto& h:history)for(auto&x:h)x=-1;}
+ prisma::Desvio desvio;
+ void prepareToPlay(double sr,int bloco)override{desvio.prepara(sr,bloco);engine.init(sr);setLatencySamples(engine.shift.delay);bins=serial=0;midiKey=-1;std::fill_n(notes,128,0);write=0;for(auto& h:history)for(auto&x:h)x=-1;}
  void releaseResources()override{}
  bool isBusesLayoutSupported(const BusesLayout&b)const override{auto ch=b.getMainInputChannelSet();return (ch==AudioChannelSet::mono()||ch==AudioChannelSet::stereo())&&ch==b.getMainOutputChannelSet();}
  prisma::ui::Atividade atividade;
- void processBlock(AudioBuffer<float>&a,MidiBuffer&midi)override{prisma::ui::Atividade::Escuta escuta_(atividade,a);
+ void processBlockBypassed(AudioBuffer<float>& b,MidiBuffer& m)override{desvio.desligado(b,getLatencySamples(),[&]{processBlock(b,m);});}
+ void processBlock(AudioBuffer<float>&a,MidiBuffer&midi)override{prisma::ui::Atividade::Escuta escuta_(atividade,a);prisma::Desvio::Passagem passa_(desvio,a,getLatencySamples());
   ScopedNoDenormals guard;Settings p=snapshot();
   if(auto*h=getPlayHead())if(auto pos=h->getPosition())if(auto b=pos->getBpm()){p.tempo(*b);bpm=float(*b);}
   auto event=midi.cbegin();int channels=a.getNumChannels();float *x=a.getWritePointer(0),*y=channels==2?a.getWritePointer(1):nullptr;
@@ -112,7 +115,9 @@ struct Processor:AudioProcessor,private Timer{
  int getNumPrograms()override{return 1;}int getCurrentProgram()override{return 0;}void setCurrentProgram(int)override{}
  const String getProgramName(int)override{return String(CharPointer_UTF8("Padr\xc3\xa3o"));}void changeProgramName(int,const String&)override{}
  void getStateInformation(MemoryBlock&m)override{auto xml=state.copyState().createXml();for(int i=0;i<120;i++)if(cc[i])xml->setAttribute("cc"+Str(i),cc[i].load());copyXmlToBinary(*xml,m);}
- void setStateInformation(const void*d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(state.state.getType())){for(int i=0;i<120;i++)cc[i]=jlimit(0,int(Count),xml->getIntAttribute("cc"+Str(i),0));state.replaceState(ValueTree::fromXml(*xml));}}
+ // Estado gravado antes de um parametro existir (ou antes do padrao mudar): vale o padrao antigo, nao o novo.
+ static void antigo(XmlElement& xml){const std::pair<int,double> eram[]={{Voice,0},{Fine,0},{Speed,15},{Slide,120}};for(auto [i,x]:eram){const Str id="it"+Str(i);if(!xml.getChildByAttribute("id",id)){auto* c=xml.createNewChildElement("PARAM");c->setAttribute("id",id);c->setAttribute("value",x);}}}
+ void setStateInformation(const void*d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(state.state.getType())){for(int i=0;i<120;i++)cc[i]=jlimit(0,int(Count),xml->getIntAttribute("cc"+Str(i),0));antigo(*xml);state.replaceState(ValueTree::fromXml(*xml));}}
  bool hasEditor()const override{return true;} AudioProcessorEditor* createEditor()override;
 };
 AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new Processor;}

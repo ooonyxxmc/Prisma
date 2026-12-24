@@ -4,7 +4,7 @@
 #include <set>
 using namespace ox;
 int main(){
- float v[N];auto reset=[&]{for(int i=0;i<N;i++)v[i]=spec[i].init;};reset();
+ float v[N];auto reset=[&]{for(int i=0;i<N;i++)v[i]=spec[i].init;v[More]=v[Pure]=0;};reset(); // contas do ganho simples; More Volume e Pure tem as deles em limit_tp e controles_limit
  constexpr int sr=48000;Engine e;std::vector<float> x(sr);
  auto run=[&](double freq,float level,bool delta=false){
  e.init(sr);e.meter.delta=delta;

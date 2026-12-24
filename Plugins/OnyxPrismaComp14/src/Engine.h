@@ -9,7 +9,7 @@
 namespace prism {
 constexpr int N=IS_EQ?24:3;
 enum {On,Shape,Freq,Gain,Q,Chan,Thresh,Ratio,Atk,Rel,Knee,Range,Hold,Source,Free,Low,High,Trim,Pick,Link,Mode,Grid,Colour,Parallel,AutoR,Slope,Action,Makeup,Count};
-enum {Wet=N*Count,Output,Clock,Manual,Order,Delta,Ahead,RouteSC,SC0,SC1=SC0+Count,Ext=SC1+Count,Total=Ext+(IS_EQ?N:6)};
+enum {Wet=N*Count,Output,Clock,Manual,Order,Delta,Ahead,RouteSC,SC0,SC1=SC0+Count,Ext=SC1+Count,Total=Ext+(IS_EQ?N:7),Voicing=Total-1};
 // Ext: parametros criados depois, sempre no fim, com padrao neutro. Aumentar um controle antigo mudaria a escala da automacao gravada.
 // Comp: Ext = Output acima de +12 dB; Ext+1..3 (modelos) e Ext+4..5 (bandas SC) = 1/64 vira 1/128. EQ: corte Brickwall de cada banda.
 constexpr int fineOf(int base){return Ext+1+(base<Wet?base/Count:3+(base-SC0)/Count);}
@@ -18,8 +18,12 @@ inline double release(int grid,double ms,double bpm){
  if(!grid)return ms;
  return 240000./bpm/(1<<((grid+1)/2))*(grid%2?1.:2./3.);
 }
+// Lei 2.2 (Voicing = 1, instancia nova). Clean como um compressor de dois tempos: a pancada curta solta em 4 ms e o
+// trecho longo em 180 ms. FET: a volta dobra conforme a compressao dura. Opto: solta metade em 125 ms,
+// o resto em ate 0,9 s, e o detector pesa os agudos.
+constexpr double optoRapido(bool nova){return nova?.7:.55;}
 struct Env {
- double peak=0,rms=0,gr=0,tail=0,programme=0;int held=0;
+ bool nova=false; double peak=0,rms=0,gr=0,tail=0,programme=0;int held=0;
  double step(double v,double attack,double fall,double rmsA,double mem,double slow,double fast,const float*p,int id){
   peak=std::max(v,peak*mem);rms+=rmsA*(v*v-rms);
   double in=p[Mode]?sqrt(std::max(0.,rms)):peak;
@@ -34,7 +38,11 @@ struct Env {
   if(mode==3)want=std::abs(double(p[Range]))-std::clamp(.5+over/std::max(1.,double(p[Knee])),0.,1.)*std::abs(double(p[Range]));
   if(mode==2)want*=std::clamp((db(in)+82.)/18.,0.,1.);
   // Short peaks relax quickly, sustained passages recover more slowly.
-  if(!IS_EQ&&id==2&&p[AutoR]&&!p[Grid]){
+  if(!IS_EQ&&nova&&!p[Grid]){ // o OPTO so mantem a memoria, para a troca de modelo nao soltar de uma vez
+   if(want>.3&&want>.9*gr)programme+=fast*(1-programme);else if(gr<.3)programme-=fast*programme; // quanto tempo a compressao dura
+   if(id==0)fall/=1.4+2.8*programme;
+   else if(id==2&&p[AutoR]){const double c=programme*programme;fall=std::min(1.,fall*p[Rel]/(5+2.1*p[Rel]*c*c));}
+  }else if(!IS_EQ&&id==2&&p[AutoR]&&!p[Grid]){
    programme+=fast*(want-programme);
    fall=std::min(1.,fall*(1.35-.87*std::clamp(programme/8.,0.,1.)));
   }
@@ -45,16 +53,16 @@ struct Env {
   else if(held>0)--held;
   else gr+=fall/(p[AutoR]&&!p[Grid]&&(IS_EQ||id!=2)?1+.13*gr:1)*(want-gr);
   if(!IS_EQ&&id==1&&!p[Grid]){
-   tail+=(gr>tail?fast:slow)*(gr-tail);
-   return .55*gr+.45*tail;
+   tail+=(gr>tail?(nova?std::min(1.,3.8*fast):fast):slow)*(gr-tail);
+   return optoRapido(nova)*gr+(1-optoRapido(nova))*tail;
   }
   return gr;
  }
 };
 // Reducao que o envelope entrega: o OPTO sem grade mistura gr e tail, como em step(). Usado ao trocar de modelo.
-inline double delivered(const Env& x,const float* p,int id){return !IS_EQ&&id==1&&!p[Grid]?.55*x.gr+.45*x.tail:x.gr;}
+inline double delivered(const Env& x,const float* p,int id){return !IS_EQ&&id==1&&!p[Grid]?optoRapido(x.nova)*x.gr+(1-optoRapido(x.nova))*x.tail:x.gr;}
 // Coeficiente de descida da memoria lenta do OPTO (tail em step()), com os ajustes do OPTO.
-inline double tailFall(const float* p,double fs,double bpm){return 1-std::exp(-1000/(fs*release(int(p[Grid]),p[Rel],bpm)*24));}
+inline double tailFall(const float* p,double fs,double bpm,bool nova=false){return 1-std::exp(-1000/(fs*release(int(p[Grid]),p[Rel],bpm)*(nova?12:24)));}
 // Local dynamic bell and cascaded band-pass detector, independent of shelf gain.
 inline double focusedQ(double q){return std::max(1.5,q);}
 struct Stage {
@@ -62,26 +70,28 @@ struct Stage {
  double qdyn=1;bool focused=false,detectBand=false;
  Filter hp[2],lp[2],eq[2][4];Coef lo,hi,filter[4];
  Env e[2];float p[Count]{};double target,a,r,rm,mem,slow,fast,g,trim,make,drive,blend,wet,enabled=0,sm,cur[2]{},stat=0;
+ bool nova=false,usada=false;double agudo[2]{},corte=0; // Opto 2.2: prateleira de +12 dB no detector
  int depth=1;bool ready=false,hpon,lpon,wall=false;
  // Coefficients are only redone when something they depend on has changed.
  float seen[Count]{};double seenFs=0,seenBpm=0,usedStat=0,usedCur[2]{};bool dirty=true,twin=true; // twin: both envelopes have had the same input so far
  Pair audition;double level=0,change=0;
  void setup(const float* src,int id,double fs,double bpm,bool steep=false){
   steep=steep&&(src[Shape]==3||src[Shape]==4)&&src[Slope]>=3;
-  if(ready&&steep==wall&&fs==seenFs&&bpm==seenBpm&&std::equal(src,src+Count,seen)){level=change=0;return;}
-  std::copy_n(src,Count,seen);seenFs=fs;seenBpm=bpm;dirty=true;wall=steep;
+  for(auto& x:e)x.nova=nova;
+  if(ready&&nova==usada&&steep==wall&&fs==seenFs&&bpm==seenBpm&&std::equal(src,src+Count,seen)){level=change=0;return;}
+  std::copy_n(src,Count,seen);seenFs=fs;seenBpm=bpm;dirty=true;wall=steep;usada=nova;corte=1-std::exp(-6.283185307*3000/fs);
   std::copy_n(src,Count,p);p[Hold]*=fs*.001;
   auto coeff=[&](double t){return 1-std::exp(-1000/(fs*t));};
   auto pre=[&](double f){return std::tan(3.14159265359*std::min(.475,f/fs));};
   double rel=release(p[Grid],p[Rel],bpm);
-  a=coeff(p[Atk]);r=coeff((!IS_EQ&&id==1&&!p[Grid])?rel/0.693147:rel);
-  slow=coeff(rel*24);fast=coeff(95);mem=1-coeff(3);rm=coeff(8);sm=coeff(IS_EQ?.45:3);
+  const bool opto22=!IS_EQ&&nova&&id==1;a=coeff(p[Atk]*(opto22?.6:1));r=coeff((!IS_EQ&&id==1&&!p[Grid])?(nova?1.75*rel:rel/0.693147):rel);
+  slow=coeff(rel*(nova?12:24));fast=coeff(95);mem=1-coeff(3);rm=coeff(opto22?2:8);sm=coeff(IS_EQ?.45:3);
   double compensation=p[Makeup]?std::clamp((-p[Thresh]-12.)*.45,0.,std::min(10.,double(p[Range])*.75)):0;
   target=amp(p[Gain]+(p[Action]?0:compensation));trim=amp(p[Trim]);drive=p[Colour]*.01;wet=p[Parallel]*.01;
   if(!ready){make=target;stat=p[Gain];enabled=p[On];ready=true;}
   double low=p[Low],high=p[High];g=pre(p[Freq]);
   const bool next=IS_EQ&&p[Range]!=0&&p[Shape]<3;
-  if(next!=focused){for(int j=0;j<2;j++){bell[j]={};detection[j][0]={};detection[j][1]={};e[j]={};}twin=true;}
+  if(next!=focused){for(int j=0;j<2;j++){bell[j]={};detection[j][0]={};detection[j][1]={};e[j]={};e[j].nova=nova;}twin=true;}
   focused=next;
   detectBand=focused&&!p[Free];qdyn=focusedQ(p[Q]);
   if(detectBand)band.set(g,qdyn,6,0);
@@ -112,6 +122,7 @@ struct Stage {
     if(hpon)key[j]=hp[j].run(key[j],lo);
     if(lpon)key[j]=lp[j].run(key[j],hi);
    }
+   if(!IS_EQ&&nova&&id==1){agudo[j]+=corte*(key[j]-agudo[j]);key[j]+=3*(key[j]-agudo[j]);}
    key[j]*=trim;
   }
   if(!p[Pick]&&p[Chan]){int sel=(int(p[Chan])-1)%2;key.l=key.r=key[sel];}

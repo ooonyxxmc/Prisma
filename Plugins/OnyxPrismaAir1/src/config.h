@@ -21,9 +21,9 @@
 #define JucePlugin_Desc "Prisma Air"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010000
-#define JucePlugin_Version 1.0.0
-#define JucePlugin_VersionString "1.0.0"
+#define JucePlugin_VersionCode 0x010200
+#define JucePlugin_Version 1.1.0
+#define JucePlugin_VersionString "1.2.0"
 #define JucePlugin_Vst3Category "Fx|EQ"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 0

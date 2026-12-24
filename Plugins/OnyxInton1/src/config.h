@@ -21,9 +21,9 @@
 #define JucePlugin_Desc "Prisma Autotune"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010501
-#define JucePlugin_Version 1.5.1
-#define JucePlugin_VersionString "1.5.1"
+#define JucePlugin_VersionCode 0x010700
+#define JucePlugin_Version 1.6.0
+#define JucePlugin_VersionString "1.7.0"
 #define JucePlugin_Vst3Category "Fx|Pitch Shift"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 16

@@ -17,13 +17,13 @@
 #define JucePlugin_Manufacturer "OnyxMC"
 #define JucePlugin_ManufacturerCode 0x4f6e7978
 #define JucePlugin_PluginCode 0x50724d43
-#define JucePlugin_Name "Prisma Saturation / Tape"
-#define JucePlugin_Desc "Prisma Saturation / Tape"
+#define JucePlugin_Name "Prisma Saturation"
+#define JucePlugin_Desc "Prisma Saturation"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010409
-#define JucePlugin_Version 1.4.9
-#define JucePlugin_VersionString "1.4.9"
+#define JucePlugin_VersionCode 0x010600
+#define JucePlugin_Version 1.5.0
+#define JucePlugin_VersionString "1.6.0"
 #define JucePlugin_Vst3Category "Fx|Distortion"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 0

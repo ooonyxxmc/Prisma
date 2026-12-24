@@ -5,10 +5,12 @@
 #include <vector>
 #include "Read.h"
 namespace ox {
-enum {Type,Size,Pre,Decay,Time,Amount,Low,Mid,High,Comp,Rate,Phaser,Drive,In,Out,Mix,Manual,Width,Diffuse,Release,Offset,ColourMix,Trim,Sync,Life,Link,Count};
-constexpr int BaseCount=Count; // gravados por posicao; parametros novos entram depois
+enum {Type,Size,Pre,Decay,Time,Amount,Low,Mid,High,Comp,Rate,Phaser,Drive,In,Out,Mix,Manual,Width,Diffuse,Release,Offset,ColourMix,Trim,Sync,Life,Link,Voicing,Count};
+constexpr int BaseCount=Voicing; // gravados por posicao; parametros novos entram depois
 struct Spec{const char* name;float lo,hi,def,step;};
-constexpr Spec spec[]={{"Voice",0,5,1,1},{"Routing",0,2,2,1},{"Left",1,12,6,1},{"Right",1,12,8,1},{"Free L",5,2000,320,1},{"Free R",5,2000,430,1},{"Low cut",20,900,140,1},{"Feedback",0,92,35,1},{"High cut",900,20000,7800,10},{"Duck",0,100,32,1},{"Rate",.05,6,.34,.01},{"Depth",0,100,10,1},{"Drive",0,100,15,1},{"Input",-18,18,0,.1},{"Output",-18,18,0,.1},{"Dry/Wet",0,100,20,1},{"BPM fallback",30,300,120,.1},{"Width",0,160,100,1},{"Diffusion",0,100,8,1},{"Recovery",30,900,240,1},{"Offset R",-50,50,0,.1},{"Tone mix",0,100,65,1},{"Echo trim",-24,6,0,.1},{"Time mode",0,1,1,1},{"Decay",0,16,14,1},{"Filter link",0,1,0,1}};
+constexpr Spec spec[]={{"Voice",0,5,0,1},{"Routing",0,2,2,1},{"Left",1,12,6,1},{"Right",1,12,8,1},{"Free L",5,2000,320,1},{"Free R",5,2000,430,1},{"Low cut",20,900,20,1},{"Feedback",0,92,35,1},{"High cut",900,20000,20000,10},{"Duck",0,100,0,1},{"Rate",.05,6,.34,.01},{"Depth",0,100,0,1},{"Drive",0,100,0,1},{"Input",-18,18,0,.1},{"Output",-18,18,0,.1},{"Dry/Wet",0,100,20,1},{"BPM fallback",30,300,120,.1},{"Width",0,160,100,1},{"Diffusion",0,100,8,1},{"Recovery",30,900,240,1},{"Offset R",-50,50,0,.1},{"Tone mix",0,100,65,1},{"Echo trim",-24,6,0,.1},{"Time mode",0,1,1,1},{"Decay",0,16,14,1},{"Filter link",0,1,0,1},{"Voicing",0,1,1,1}};
+// Instancia nova (2.2) abre limpa e aberta: o eco repete sem perder agudo. Estes eram os padroes ate a 2.1; os presets partem deles.
+inline float legacy(int i){return i==Type?1.f:i==Low?140.f:i==High?7800.f:i==Comp?32.f:i==Phaser?10.f:i==Drive?15.f:i==Voicing?0.f:spec[i].def;}
 constexpr float beats[]={0,1.f/12,.125f,1.f/6,.25f,1.f/3,.5f,2.f/3,1,4.f/3,2,8.f/3,4,16.f/3,8,32.f/3,16};
 constexpr const char* divisions[]={"Manual","1/32T","1/32","1/16T","1/16","1/8T","1/8","1/4T","1/4","1/2T","1/2","1/1T","1/1","2/1T","2/1","4/1T","4/1"};
 constexpr const char* modes[]={"Clean","Tape","Even","Odd","Radio","Cloud"};
@@ -44,7 +46,7 @@ struct Engine{
  // Trocar de voz cruza modulacao, curva e difusao em 30 ms; uma troca nova espera a anterior terminar.
  if(now<0)now=voice;if(voice!=now&&morph>=1){from=now;now=voice;morph=0;}voice=now;
  if(fade>=1&&(std::abs(cur[0]-next[0])>.01f||std::abs(cur[1]-next[1])>.01f)){for(int c=0;c<2;c++){old[c]=cur[c];cur[c]=next[c];}fade=0;}
- float smooth=1-expf(-125/sr),atk=1-expf(-500/sr),rel=1-expf(-1000/(v[Release]*sr)),hi=1-expf(-6.283185f*std::min(v[High],voice==4?3100.f:voice==1?6500.f:20000.f)/sr),lo=1-expf(-6.283185f*std::max(v[Low],voice==4?430.f:0.f)/sr);
+ float smooth=1-expf(-125/sr),atk=1-expf(-500/sr),rel=1-expf(-1000/(v[Release]*sr)),hi=v[Voicing]>.5f&&v[High]>=20000&&voice!=1&&voice!=4?1.f:1-expf(-6.283185f*std::min(v[High],voice==4?3100.f:voice==1?6500.f:20000.f)/sr),lo=1-expf(-6.283185f*std::max(v[Low],voice==4?430.f:0.f)/sr);
  float gl=expf(.11512925f*v[In]),gr=expf(.11512925f*v[Out]),wt=expf(.11512925f*v[Trim]);
  if(!ready){feedbackGain[0]=fb[0];feedbackGain[1]=fb[1];gi=gl;go=gr;trim=wt;lowPole=lo;highPole=hi;ready=true;}
  int taps[2][3];for(int c=0;c<2;c++)for(int i=0;i<3;i++)taps[c][i]=int((.0037f+i*.0063f+(route==2?0:c)*.0014f)*sr);
@@ -52,7 +54,7 @@ struct Engine{
  for(int j=0;j<n;j++){
  p[Mix]+=std::clamp(v[Mix]-p[Mix],-ramp,ramp);
  for(int k:{Comp,Drive,Width,Phaser,Rate,Diffuse,ColourMix})p[k]+=smooth*(v[k]-p[k]);
- gi+=smooth*(gl-gi);go+=smooth*(gr-go);trim+=smooth*(wt-trim);lowPole+=smooth*(lo-lowPole);highPole+=smooth*(hi-highPole);
+ gi+=smooth*(gl-gi);go+=smooth*(gr-go);trim+=smooth*(wt-trim);lowPole+=smooth*(lo-lowPole);highPole+=smooth*(hi-highPole);if(hi==1&&highPole>.99999f)highPole=1;
  fade=std::min(1.f,fade+40/sr);float blend=1;if(morph<1){morph=std::min(1.f,morph+1/(.03f*sr));blend=.5f-.5f*cosf(3.1415927f*morph);}phase+=6.283185f*p[Rate]/sr;if(phase>6.283185f)phase-=6.283185f;
  float x[]={l[j]*gi,(r?r[j]:l[j])*gi},y[2];
  float peak=std::max(fabsf(x[0]),fabsf(x[1]));env+=(peak-env)*(peak>env?atk:rel);

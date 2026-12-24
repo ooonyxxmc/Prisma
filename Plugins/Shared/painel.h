@@ -57,6 +57,8 @@ inline void applyPreset(juce::AudioProcessor& p,const Preset* preset,const Looku
  if(preset)for(auto [i,x]:preset->set){juce::AudioProcessorParameter* a=lookup?lookup(i):i>=0&&i<ps.size()?ps[i]:nullptr;
   const int at=a?a->getParameterIndex():-1;if(at>=0&&at<int(v.size()))if(auto*r=dynamic_cast<juce::RangedAudioParameter*>(a))v[size_t(at)]=r->convertTo0to1(r->getNormalisableRange().snapToLegalValue(x));}
  applyValues(p,v);}
+// Projeto salvo antes da 2.2 abre com o parametro Voicing em Legacy; o menu de presets oferece o som novo.
+inline juce::AudioProcessorParameter* somAntigo(juce::AudioProcessor& p){for(auto* a:p.getParameters())if(a->getName(20)=="Voicing"&&a->getValue()<.5f)return a;return nullptr;}
 struct Presets{
  std::vector<float> undo;String current;Lookup lookup;bool keep=false;
  // Menu: um submenu por finalidade, desfazer e padrao de fabrica. after() roda depois de aplicar (para o painel se ajustar).
@@ -68,9 +70,10 @@ struct Presets{
   m.addSeparator();
   m.addItem(9001,String::fromUTF8("Desfazer preset (volta ao som anterior)"),!undo.empty());
   m.addItem(9002,String::fromUTF8("Padrão de fábrica"));
+  auto* antigo=somAntigo(p);if(antigo)m.addItem(9003,String::fromUTF8("Projeto antigo: usar o som 2.2"));
   m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(owner).withMousePosition(),[s=juce::Component::SafePointer<juce::Component>(owner),this,&p,&list,after](int r){
    if(!s||!r)return;
-   if(r==9001)revert(p);else pick(p,r==9002?nullptr:&list[size_t(r-1)]);
+   if(r==9003){undo=snapshot(p);if(auto* v=somAntigo(p)){v->beginChangeGesture();v->setValueNotifyingHost(1);v->endChangeGesture();}}else if(r==9001)revert(p);else pick(p,r==9002?nullptr:&list[size_t(r-1)]);
    if(after)after();s->repaint();});}
  // nullptr = padrao de fabrica. Guarda o som atual para desfazer.
  void pick(juce::AudioProcessor& p,const Preset* pr){undo=snapshot(p);applyPreset(p,pr,lookup,keep);current=pr?String::fromUTF8(pr->name):String();}
@@ -129,4 +132,40 @@ inline void meterBar(Graphics& g,juce::Rectangle<float> r,float db,float hold,Co
 }
 // Leitura numerica de dB: "-12.3" ou "--" abaixo do piso.
 inline String dbText(float db,float floor=-90){return db<=floor?String("--"):String(db,1);}
+
+// ---------- Cabecalho da familia ----------
+// Tecla de presets com o nome atual e a dupla A/B, iguais em todos os paineis. Fonte e cores num lugar so.
+inline void rotulo(Graphics& g,const String& s,juce::Rectangle<int> r,float h,Colour c,float espaco=0,juce::Justification j=juce::Justification::centred,float minimo=.8f){
+ g.setColour(c);g.setFont(juce::Font(h,juce::Font::bold).withExtraKerningFactor(espaco));texto(g,s,r,j,c,minimo);}
+inline void tecla(Graphics& g,juce::Rectangle<int> r,const String& s,bool acesa,float h=15,float espaco=0){
+ analog::chip(g,r.toFloat(),acesa);rotulo(g,s,r.reduced(5,0),h,acesa?juce::Colours::white:tema::texto,espaco);}
+inline void topo(Graphics& g,juce::Rectangle<int> preset,const String& atual,juce::Rectangle<int> a,juce::Rectangle<int> b,bool onB){
+ analog::chip(g,preset.toFloat(),false);rotulo(g,atual.isEmpty()?String("PRESETS"):atual,preset.withTrimmedRight(26).withTrimmedLeft(10),15,atual.isEmpty()?tema::texto:tema::ativo.brighter(.45f));
+ const float x=float(preset.getRight()-20),y=float(preset.getCentreY());juce::Path p;p.addTriangle(x-6,y-3,x+6,y-3,x,y+4);g.setColour(tema::texto);g.fillPath(p);
+ tecla(g,a,"A",!onB);tecla(g,b,"B",onB);}
+// Knob com nome em cima e campo de valor embaixo: a peca padrao dos paineis. nome e campo sao opcionais (area vazia).
+inline void peca(Graphics& g,juce::Rectangle<int> nome,const String& s,float x,float y,float r,float a,juce::Rectangle<int> campo,const String& valor,float h=15,bool ativo=true){
+ if(!nome.isEmpty())rotulo(g,s,nome,h,tema::texto,.05f);
+ analog::knob(g,x,y,r,a,ativo);
+ if(!campo.isEmpty()){analog::campo(g,campo.toFloat());rotulo(g,valor,campo.reduced(campo.getWidth()>=100?17:4,0),h,tema::ativo.brighter(.45f));}}
+
+// ---------- Arraste ----------
+// Barra horizontal segue o mouse na horizontal (direita sobe, esquerda desce); knob e numero sobem com o mouse para cima.
+// curso: pixels para ir de 0 a 1. Shift: ajuste fino, sete vezes mais lento.
+inline float arraste(const juce::MouseEvent& e,float inicio,bool horizontal,float curso){
+ const float d=horizontal?float(e.getDistanceFromDragStartX()):-float(e.getDistanceFromDragStartY());
+ return juce::jlimit(0.f,1.f,inicio+d/(curso*(e.mods.isShiftDown()?7.f:1.f)));}
+
+// ---------- Janela que cresce pelo canto ----------
+// O painel continua no tamanho de projeto e a janela aplica a escala: desenho, clique e campos de texto crescem juntos.
+// O ultimo tamanho vale enquanto a instancia existir (largura guardada no processador).
+// Abre a 130% do desenho, sem passar de 88% da tela (o host ainda precisa da sua propria barra).
+inline int inicial(int w,int h){double e=1.3;if(auto* d=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()){const auto a=d->userArea;if(!a.isEmpty())e=std::min({e,.88*a.getWidth()/w,.82*a.getHeight()/h});}return juce::roundToInt(w*std::max(.75,e));}
+struct Janela:juce::AudioProcessorEditor{
+ std::unique_ptr<juce::AudioProcessorEditor> dentro;const int w,h;int& largura;
+ Janela(juce::AudioProcessor& p,juce::AudioProcessorEditor* painel,int& larguraGuardada):AudioProcessorEditor(p),dentro(painel),w(painel->getWidth()),h(painel->getHeight()),largura(larguraGuardada){
+  addAndMakeVisible(*dentro);setResizable(true,true);const int m=juce::roundToInt(w*.75f);setResizeLimits(m,juce::roundToInt(double(m)*h/w),2*w,2*h);getConstrainer()->setFixedAspectRatio(double(w)/h);
+  const int q=largura>0?juce::jlimit(m,2*w,largura):juce::jlimit(m,2*w,inicial(w,h));setSize(q,juce::roundToInt(double(q)*h/w));}
+ void resized()override{largura=getWidth();dentro->setTransform(juce::AffineTransform::scale(getWidth()/float(w),getHeight()/float(h)));}
+};
 }

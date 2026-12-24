@@ -3,7 +3,7 @@
 #include <cstdio>
 using namespace ox;
 int main(){
-float v[N];for(int i=0;i<N;i++)v[i]=spec[i].init;
+float v[N];for(int i=0;i<N;i++)v[i]=spec[i].init;v[More]=v[Pure]=0; // contas do ganho simples
 v[OS]=0;v[TP]=0;v[Clip]=1;v[Drive]=6;v[Threshold]=-9;v[Protect]=0;
 for(int m=0;m<4;m++){
  Engine e;e.init(48000);v[Wet]=m==0?0:100;v[Route]=m<2?0:m;v[Hardness]=m==1?100:0;

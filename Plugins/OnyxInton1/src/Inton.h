@@ -61,8 +61,10 @@ struct Tracker{
   timer=0;return true;
  }
  // Hard Tune: com a nota ja conhecida, 1,2 periodo basta para ler a altura. A janela curta atrasa menos e a voz gruda antes.
+ // Piso de 6 ms (era 3): acima de 200 Hz a leitura tremia e a nota aguda saia aspera (333 Hz: sujeira de -22 para menos de -45 dB); na
+ // voz real a afinacao ficou igual.
  Frame detect(double lastHz,bool quick=false){
-  const int window=quick&&lastHz>0?clamp(int(1.2*rate/lastHz),int(.003*rate),this->window):this->window;
+  const int window=quick&&lastHz>0?clamp(int(1.2*rate/lastHz),int(.006*rate),this->window):this->window;
   const float* p=x+index+2048-window;
   double energy=0,now=0;
   for(int i=0;i<window;i++){energy+=p[i]*p[i];if(i>=window-hop*2)now+=p[i]*p[i];}
@@ -236,12 +238,28 @@ struct Engine{
   }
   if(turn>190)swings=0;if(turn>450)slows=0;
  }
+ // Motor adaptativo (2.1): ritmo do canto. pace e a duracao tipica das ultimas notas, em ms: cai quando elas vem curtas (melisma,
+ // rap) e sobe na hora em que uma nota se sustenta. Abaixo de 450 ms, Speed e Transition encurtam por dentro; em 200 ms ou menos
+ // valem 7 e 8% do botao, sem descer de 1 e 10 ms (o ajuste do OnyxMC): quem pede uma correcao lenta continua mais lento. Nunca alonga nada: ajuste ja rapido e canto lento soam como antes, e nem o
+ // botao nem a automacao se mexem. So no Correct Pitch; o Hard Tune faz exatamente o que o botao diz.
+ static double tetoSpeed(double ms){return std::max(1.,.45*ms);}static double tetoSlide(double ms){return std::max(10.,.65*ms);}
+ double pace=600,age=0;
+ void nota(){pace+=.6*(std::min(age,1000.)-pace);age=0;}
+ double pressa()const{return clamp((450-std::max(pace,age))/250,0.,1.);}
+ double rapido(double ms,double teto)const{const double a=pressa();return a<=0||ms<=teto?ms:std::exp((1-a)*std::log(ms)+a*std::log(teto));}
  double last=0;
  int slows=0,held=0;double trail[256]{};
  bool swaying()const{return (swings>=3||slows>=3)&&std::abs(note-middle())<.75*std::abs(past-older)+.25;} // saiu da faixa: e nota nova
  double middle()const{return .5*(past+older);}
+ // O detector ouve a soma dos canais. Com os lados em fase oposta (dobra invertida, cabo trocado) a soma some e nada era
+ // corrigido: se ela cai 14 dB abaixo do canal mais forte por uns 30 ms, ouve so esse canal; volta quando a soma passa de -9 dB.
+ double eL=0,eR=0,eM=0;int lado=0;
+ double ouve(double l,double r){
+  const double m=.5*(l+r),k=1/(.03*sr);eL+=k*(l*l-eL);eR+=k*(r*r-eR);eM+=k*(m*m-eM);const double top=std::max(eL,eR);
+  if(top>1e-12){if(lado==0&&eM<.04*top)lado=eL>=eR?1:2;else if(lado&&eM>.125*top)lado=0;}
+  return lado==1?l:lado==2?r:m;}
  void init(double fs){
-  sr=fs;weight=hold=edge=past=older=turn=last=0;way=swings=slows=0;tracker.start(fs);shift.start(fs);form.start(fs);
+  sr=fs;pace=600;age=0;eL=eR=eM=0;lado=0;weight=hold=edge=past=older=turn=last=0;way=swings=slows=0;tracker.start(fs);shift.start(fs);form.start(fs);
   prevRaw=0;hS=1;uS=dS=0;motion=jump=settled=0;target=pending=-1;wait=lost=lock=0;frequency=note=goal=centre=amount=strength=detune=slowPitch=conf=lastRaw=tonePhase=toneGain=0;
   fade=1-exp(-1600/sr);ratio=level=1;step=tracker.hop*1000./tracker.rate;
  }
@@ -264,7 +282,7 @@ struct Engine{
    // Stop correcting at once, but go back to the dry signal only when both look alike: crossfading them out of phase
    // cancels harmonics and sounds like a wrong octave. After 20 readings go back anyway.
    if(++lost>=2){if(lost>=20||(lost>=4&&shift.same()>.8))amount=0;ratio=1;conf=0;}
-   if(lost>=4){frequency=0;target=pending=-1;wait=lock=0;detune=0;}
+   if(lost>=4){if(target>=0&&age>30)nota();age=0;frequency=0;target=pending=-1;wait=lock=0;detune=0;}
    form.update(tracker,1,false,slim);return;
   }
   lost=0;frequency=f.hz;conf=f.confidence;
@@ -280,7 +298,8 @@ struct Engine{
   if(k<0||!p.v[Enable]||p.get(Amount)<=0){
    target=-1;detune=amount=0;ratio=1;form.update(tracker,1,false,slim);return;
   }
-  bool changed=false;
+  bool changed=false;age+=step;
+  const double veloz=hard?p.get(Speed):rapido(p.get(Speed),tetoSpeed(p.get(Speed)));double passagem=hard?p.get(Slide):rapido(p.get(Slide),tetoSlide(p.get(Slide)));
   if(fresh){target=k;goal=aim;centre=slowPitch=note;detune=0;lock=0;}
   else if(k!=target){
    double old=p.tuned(target),distance=std::abs(note-old)-std::abs(note-aim);
@@ -288,15 +307,15 @@ struct Engine{
    bool immediate=forced>=0||std::abs(drift)>40.||p.state(target)!=1||std::abs(note-old)>2.1;
    double tol=p.get(Tol),ms=p.get(Hold);
    bool accept=(!tol&&!ms)||(tol>0&&distance*50>=tol)||(ms>0&&wait*step>=ms);
-   if(immediate||accept){goal=aim;target=k;pending=-1;wait=0;lock=std::max(1,int(p.get(Slide)/step));changed=true;}
+   if(immediate||accept){goal=aim;target=k;pending=-1;wait=0;if(age>30)nota();if(!hard)passagem=rapido(p.get(Slide),tetoSlide(p.get(Slide)));lock=std::max(1,int(passagem/step));changed=true;}
   }else{goal=aim;pending=-1;wait=0;}
   // Five time constants: the slide is over in the time the control shows.
-  const double depth=p.get(Vib)?p.get(VDepth)*.01:0,ms=lock>0?p.get(Slide)*.20:p.get(Speed);
+  const double depth=p.get(Vib)?p.get(VDepth)*.01:0,ms=lock>0?passagem*.20:veloz;
   if(lock>0)lock--;
   if(!hard){
    // Janela do centro: dez vezes a Speed, de 2 a 400 ms. Com piso de 20 ms a Speed rapida (0,1 ms) nao chegava ao centro, que ficava
    // atras da voz no ataque e corrigia demais ou de menos (voz real, 22/12/2026).
-   const double span=clamp(p.get(Speed)*10.,2.,400.);
+   const double span=clamp(veloz*10.,2.,400.);
    if(fresh){weight=0;hold=goal-note;detune=clamp(hold,-12.,12.);}
    bool restart=fresh||changed;
    if(!fresh&&(changed||(!swaying()&&std::abs(note-centre)>.65))){centre=note;weight=0;hold=detune*.5;restart=true;}
@@ -309,7 +328,7 @@ struct Engine{
    // Confianca na nota: cresce com o tempo parado (preserva o glide) ou com o tempo na nota, na escala de Transition/4. A Speed fica
    // fora: ela ja e a constante de tempo da correcao, e entrar aqui tambem somava atraso as Speeds altas (controles_inton, 1.5.0).
    // So o tempo parado deixava a voz que nunca para (rap melodico, ornamentos) quase sem correcao.
-   const double T=clamp(p.get(Slide)*.25,2.,400.),sure=forced>=0?1:std::max(weight/(weight+5.),since/(since+T)),want=hold+sure*(goal-centre-hold)+(depth-1)*(note-centre);
+   const double T=clamp(passagem*.25,2.,400.),sure=forced>=0?1:std::max(weight/(weight+5.),since/(since+T)),want=hold+sure*(goal-centre-hold)+(depth-1)*(note-centre);
    // Estados vocais (1.5.0): modelo de Markov de 3 estados sobre a velocidade da altura (st/s): parado, subindo, descendo.
    // Subir e descer so passam por parado, entao a oscilacao (que troca de sinal) nao vira glide, e o glide lento acumula.
    // A correcao vale na proporcao da chance de a voz estar parada: no glide ela nao puxa para a nota antiga (Voz 2, 1:23,5;
@@ -338,7 +357,7 @@ struct Engine{
   form.update(tracker,ratio,p.get(Formant)&&fabs(correction)>.025,slim);
  }
  void process(double& l,double&r,const Settings&p,int force,int tone){
-  if(tracker.feed(.5*(l+r)))update(p,force);
+  if(tracker.feed(ouve(l,r)))update(p,force);
   strength+=fade*(amount-strength);
   shift.process(l,r,ratio,strength,frequency?sr/frequency:shift.period,form);
   if(tone>=0)toneHz=p.v[Ref]*exp2((tone-69.)/12);

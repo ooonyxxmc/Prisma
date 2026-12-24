@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ritmo.h"
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "desvio.h"
 #include "Engine.h"
+#include "Suave.h"
 #include "Phase.h"
 using namespace juce;
 using namespace prism;
@@ -45,9 +47,9 @@ struct Rack:AudioProcessor,private AsyncUpdater{
    f(Gain,IS_EQ?"Gain":"Makeup",-24,24,0,.1," dB");
    menu(Chan,"Target","Stereo|Mid|Side|Left|Right");
    f(Thresh,"Threshold",-72,0,opt?-23:-18,.1," dB");
-   if(!fet&&!opt)f(Ratio,"Ratio",1,40,3,.1,":1",4);
-   f(Atk,"Attack",fet?.02:.1,fet?.8:200,fet?.25:opt?10:15,fet?.001:.1," ms",fet?.2:12);
-   f(Rel,"Release",fet?50:5,fet?1100:3000,opt?60:125,1," ms",180);
+   if(!fet&&!opt)f(Ratio,"Ratio",1,40,IS_EQ?40:3,.1,":1",4);
+   f(Atk,"Attack",fet?.02:.1,fet?.8:200,fet?.25:opt?10:IS_EQ?4:15,fet?.001:.1," ms",fet?.2:12);
+   f(Rel,"Release",fet?50:5,fet?1100:3000,opt?60:IS_EQ?200:125,1," ms",180);
    f(Knee,"Knee",0,30,opt?12:fet?2:6,.1," dB");
    f(prism::Range,"Range",IS_EQ?-24:0,IS_EQ?24:60,IS_EQ?0:18,.1," dB");
    f(Hold,"Hold",0,500,0,1," ms");
@@ -67,7 +69,8 @@ struct Rack:AudioProcessor,private AsyncUpdater{
   menu(Delta,"Monitor","Normal|Delta");
   if(IS_EQ){menu(PhaseMode,"Processing","Zero Latency|Natural Phase|Linear Phase");
    for(int i=0;i<N;i++)menu(Ext+i,"B"+Str(i+1)+" Brickwall","Off|On"); // so age com Cut slope em 48 dB/oct; o menu antigo guarda a escala da automacao
-   menu(Exact,"Analog HF","Off|On"); // curva analogica nos agudos; desligada, o som e o de sempre
+   menu(Exact,"Analog HF","Off|On",1); // curva analogica nos agudos; desligada, o som e o de sempre
+   menu(Voicing,"Voicing","Legacy|2.2",1);menu(Smooth,"Smooth","Off|On");f(SmoothDepth,"Smooth depth",0,100,50,1,"%");f(SmoothSharp,"Smooth sharpness",0,100,50,1,"%");
    return l;}
   menu(RouteSC,"SC routing","Main only|SC only|Main + SC");
   for(int i=0;i<2;i++){
@@ -93,13 +96,15 @@ struct Rack:AudioProcessor,private AsyncUpdater{
   for(int i=0;i<Total;i++){auto key="ox"+Str(i);if((pars[i]=state.getParameter(key)))raw[i]=state.getRawParameterValue(key);}
  }
  float val(int i)const{return raw[i]?raw[i]->load():0;}
- void prepareToPlay(double sr,int)override{for(auto&d:ducks)d=Duck{};frame=0;clockPos=0;fs=sr;fresh=true;write=0;currentPhase=-1;delay.assign(8192,Pair{});latency=samples(sr);setLatencySamples(latency.load());for(auto&s:st)s=Stage{};}
+ prisma::Desvio desvio;Suave suave;
+ void prepareToPlay(double sr,int bloco)override{desvio.prepara(sr,bloco);suave.prepara(sr);for(auto&d:ducks)d=Duck{};frame=0;clockPos=0;fs=sr;fresh=true;write=0;currentPhase=-1;delay.assign(8192,Pair{});latency=samples(sr);setLatencySamples(latency.load());for(auto&s:st)s=Stage{};}
  void releaseResources()override{}
  bool isBusesLayoutSupported(const BusesLayout& b)const override{
   auto x=b.getMainInputChannelSet();return (x==AudioChannelSet::stereo()||x==AudioChannelSet::mono())&&x==b.getMainOutputChannelSet()&&b.getChannelSet(true,1).size()<=2;
  }
  prisma::ui::Atividade atividade;
- void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,buf);
+ void processBlockBypassed(AudioBuffer<float>& b,MidiBuffer& m)override{desvio.desligado(b,getLatencySamples(),[&]{processBlock(b,m);});}
+ void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,buf);prisma::Desvio::Passagem passa_(desvio,buf,getLatencySamples());
   ScopedNoDenormals lock;
   auto main=getBusBuffer(buf,true,0),sc=getBusBuffer(buf,true,1);int nc=sc.getNumChannels();wired=nc>0;
   Values v{};for(int i=0;i<Total;i++){
@@ -118,7 +123,7 @@ struct Rack:AudioProcessor,private AsyncUpdater{
   for(int j=0;j<N;j++){
    int i=j;
    if((v[RouteSC]!=1&&(IS_EQ||i==int(v[Order]))&&(v[i*Count+On]||st[i].enabled>.0001))||solo==i){
-    st[i].setup(&v[i*Count],i,rate*(pm==1?2:1),tempo,IS_EQ&&v[Ext+i]>0,IS_EQ&&v[Exact]>0);ids[cnt++]=i;
+    st[i].nova=v[Voicing]>.5f;st[i].setup(&v[i*Count],i,rate*(pm==1?2:1),tempo,IS_EQ&&v[Ext+i]>0,IS_EQ&&v[Exact]>0);ids[cnt++]=i;
    }else {gr[i]=meter[i]=0;if(st[i].ready)st[i]=Stage{};st[i].joining=true;}
   }
   double vol=amp(v[Output]),wet=v[Wet]*.01,peak=0;
@@ -157,6 +162,7 @@ struct Rack:AudioProcessor,private AsyncUpdater{
    }else if(pm==2){
     cascade(x,ext,t%2);x=linear->tick(x,st);
    }else x=cascade(x,ext,t%2);
+   if(v[Smooth]>.5f||suave.viva)x=suave.tick(x,v[Smooth]>.5f,v[SmoothDepth]*.01,v[SmoothSharp]*.01);
    mix+=smoothing*(wet-mix);volume+=smoothing*(vol-volume);
    for(int c=0;c<2;c++){
     x[c]=volume*(dry[c]+mix*(x[c]-dry[c]));
@@ -209,7 +215,10 @@ struct Rack:AudioProcessor,private AsyncUpdater{
  int getNumPrograms()override{return 1;}int getCurrentProgram()override{return 0;}void setCurrentProgram(int)override{}
  const String getProgramName(int)override{return String(CharPointer_UTF8("Padr\xc3\xa3o"));}void changeProgramName(int,const String&)override{}
  void getStateInformation(MemoryBlock&m)override{auto xml=state.copyState().createXml();copyXmlToBinary(*xml,m);}
- void setStateInformation(const void*d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(state.state.getType()))state.replaceState(ValueTree::fromXml(*xml));}
+ void setStateInformation(const void*d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(state.state.getType())){
+  // Projeto salvo antes da 2.2 nao traz Voicing (e, antes da 1.6, nem Analog HF): fica com o som dele.
+  auto falta=[&](int k){for(auto* f:xml->getChildIterator())if(f->getStringAttribute("id")=="ox"+Str(k))return false;return true;};const bool sem[]={falta(Exact),falta(Voicing)};
+  state.replaceState(ValueTree::fromXml(*xml));for(int k=0;k<2;k++)if(sem[k])pars[Exact+k]->setValueNotifyingHost(0);}}
  bool hasEditor()const override{return true;} AudioProcessorEditor* createEditor()override;
 };
 AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new Rack;}

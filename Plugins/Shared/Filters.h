@@ -37,10 +37,11 @@ struct Coef {
    case 1:return ((A*A-y)*(A*A-y)+y*i*A*A)/D;
    case 2:return ((1-y*A*A)*(1-y*A*A)+y*i*A*A)/D;
    case 3:return y*y/D;
+   case 6:return y*i/D;
    default:return 1/D;
   }
  }
- // Mesma estrutura de set(), com a curva do filtro analogico ate perto de Nyquist e sem latencia. w em radianos por amostra; tipos 0 a 4.
+ // Mesma estrutura de set(), com a curva do filtro analogico ate perto de Nyquist e sem latencia. w em radianos por amostra; tipos 0 a 4 e 6.
  // Primeiro uma conta fechada: polos pelo decaimento do analogico, zeros pela energia em 0 Hz, em Nyquist e num terceiro ponto (no sino,
  // com topo em w). Ela erra em Q alto perto de Nyquist; refine() corrige, cinco vezes mais cara. "quick" dispensa o refino, para
  // o sino dinamico, recalculado a cada amostra. Projeta o lado de polos mais graves e, se preciso, inverte: reforco e corte espelhados.
@@ -55,16 +56,16 @@ struct Coef {
   double d[4]={s0,s1,1,a2},n[4];
   if(type==3){n[0]=0;n[2]=n[3]=sqrt(aim)/(4*p1);n[1]=4*n[2];}
   else{
-   n[0]=type==1?s0*A*A:s0;n[1]=s1*sqrt(analog(pi/w,q,type,A));double B=(aim-n[0]*n[0]*p0-n[1]*n[1]*p1)/p2;
+   n[0]=type==1?s0*A*A:type==6?0:s0;n[1]=s1*sqrt(analog(pi/w,q,type,A));double B=(aim-n[0]*n[0]*p0-n[1]*n[1]*p1)/p2;
    if(type==0){
     const double slope=(s1*s1-s0*s0-16*(p0-p1)*a2)*A*A*A*A,c2=(aim-slope*p1-s0*s0)/(4*p1*p1),c1=slope+s0*s0+4*(p1-p0)*c2;
     if(c1>0){B=c2;n[1]=sqrt(c1);}
    }
    // Os zeros nunca amortecem menos que os do analogico: e o que mantem o filtro estavel quando e invertido.
-   const double sum=.5*(n[0]+n[1]),rho=std::exp(-wz*(type==0?A:1)/q),least=type==4?0:sum*(1-rho)/(1+rho),diff=std::max(least,sqrt(std::max(0.,sum*sum+B)));
+   const double sum=.5*(n[0]+n[1]),rho=std::exp(-wz*(type==0?A:1)/q),least=type==4||type==6?0:sum*(1-rho)/(1+rho),diff=std::max(least,sqrt(std::max(0.,sum*sum+B)));
    n[2]=.5*(sum+diff);n[3]=.5*(sum-diff);
   }
-  if(!quick&&w>.02*pi)refine(w,q,type,A,d,n);
+  if(!quick&&type<5&&w>.02*pi)refine(w,q,type,A,d,n);
   if(flip)for(int j=0;j<4;j++)std::swap(d[j],n[j]);
   const double g=sqrt(d[0]/d[1]),one=1/d[2];a=.25*d[1]*one;b=g*a;c=g*b;m=n[1]/d[1];k=n[0]/d[0]-m;h=((n[2]-n[3])*one-m*(1-d[3]*one))/(2*b);
  }

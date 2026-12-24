@@ -21,9 +21,9 @@
 #define JucePlugin_Desc "Prisma Comp"
 #define JucePlugin_ManufacturerWebsite ""
 #define JucePlugin_ManufacturerEmail ""
-#define JucePlugin_VersionCode 0x010606
-#define JucePlugin_Version 1.6.6
-#define JucePlugin_VersionString "1.6.6"
+#define JucePlugin_VersionCode 0x010800
+#define JucePlugin_Version 1.7.0
+#define JucePlugin_VersionString "1.8.0"
 #define JucePlugin_Vst3Category "Fx|Dynamics"
 #define JucePlugin_VSTUniqueID JucePlugin_PluginCode
 #define JucePlugin_VSTNumMidiInputs 0

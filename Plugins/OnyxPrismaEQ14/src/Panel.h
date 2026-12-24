@@ -19,7 +19,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   hz=handle<paired?std::min(hz,v(paired)-1):std::max(hz,v(paired)+1);
   p->setValueNotifyingHost(p->convertTo0to1(hz));repaint();
  }
- bool scPage=false;
+ bool scPage=false,horiz=false;
  void openSC(bool open){
   if(IS_EQ)open=false; // o EQ nao desenha a pagina SC: base() apontaria para o bloco SC no desenho do EQ
   if(open&&!v(RouteSC))set(RouteSC,1);
@@ -44,7 +44,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   slot=0;openSC(true);if(!v(RouteSC))set(RouteSC,1);
  }
  Rack& rack;int s=IS_EQ?0:2,drag=-1,second=-1;float init=0;
- using Box=Rectangle<int>;struct Hit{Box b;int key;};
+ using Box=Rectangle<int>;struct Hit{Box b;int key;Box campo{};}; // campo: onde um clique parado abre a digitacao
  std::vector<Hit> hits;
  static constexpr int W=1200,H=740;
  static constexpr int mint=0x63ebce,gold=0xffbd77,white=0xe7edf8,grey=0x98aac2,bg=0x0c111c,surf=0x192335;
@@ -59,16 +59,17 @@ struct Panel:AudioProcessorEditor,private Timer{
  struct Entry{int group;const char* name;const char* note;int code;};
  static const std::vector<Entry>& entries(){static const std::vector<Entry> l={
   {0,"Vocal","corte em 78 Hz, médios dinâmicos e ar",1},{0,"De-esser","sibilância dinâmica em 7,2 kHz",2},
-  {0,"Voz > Beat","o beat cede na região da voz (sidechain 3/4)",3},{0,"Kick > 808","o 808 cede ao kick (sidechain 3/4)",4},
+  {0,"Vocal > Beat","o beat cede na região da voz (sidechain 3/4)",3},{0,"Kick > 808","o 808 cede ao kick (sidechain 3/4)",4},
   {1,"Limpeza de grave","low cut em 80 Hz, 24 dB/oct",6},{1,"Presença da voz","+2 dB em 3 kHz e low cut em 90 Hz",7},{1,"Médios menos embolados","-2 dB em 350 Hz",8},
   {2,"Sub limpo","low cut em 25 Hz, 24 dB/oct",9},{2,"Ar suave","shelf de +1 dB em 14 kHz",10},{2,"Grave mono","laterais sem grave abaixo de 100 Hz",5}};return l;}
  void presetMenu(){
   PopupMenu m;m.addSectionHeader(Str::fromUTF8("Presets  ·  ponto de partida"));const auto& l=entries();
   for(int gi=0;gi<3;gi++){PopupMenu sub;for(size_t k=0;k<l.size();k++)if(l[k].group==gi)sub.addItem(int(k)+1,Str::fromUTF8(l[k].name)+Str::fromUTF8("  —  ")+Str::fromUTF8(l[k].note),true,presets.current==Str::fromUTF8(l[k].name));m.addSubMenu(Str::fromUTF8(prisma::ui::groups[gi]),sub);}
-  m.addSeparator();m.addItem(9001,Str::fromUTF8("Desfazer preset (volta ao som anterior)"),!presets.undo.empty());m.addItem(9002,Str::fromUTF8("Padrão de fábrica (Reset)"));
+  m.addSeparator();m.addItem(9001,Str::fromUTF8("Desfazer preset (volta ao som anterior)"),!presets.undo.empty());m.addItem(9002,Str::fromUTF8("Padrão de fábrica (Reset)"));if(v(Voicing)<.5f)m.addItem(9003,Str::fromUTF8("Projeto antigo: usar o som 2.2"));
   m.showMenuAsync(PopupMenu::Options().withTargetComponent(this).withMousePosition(),[safe=SafePointer<Panel>(this)](int r){if(safe&&r)safe->pickPreset(r);});}
  void pickPreset(int r){
   if(r==9001){presets.revert(rack);std::fill_n(deleted,N,false);}
+  else if(r==9003){presets.undo=prisma::ui::snapshot(rack);set(Voicing,1);}
   else{presets.undo=prisma::ui::snapshot(rack);const auto& l=entries();const bool factory=r==9002;preset(factory?0:l[size_t(r-1)].code);presets.current=factory?Str():Str::fromUTF8(l[size_t(r-1)].name);}
   extra=false;repaint();}
  Str hintFor(int key){
@@ -87,7 +88,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   switch(k){
    case On:t=u("Liga ou desliga a banda selecionada.");break;case Shape:t=u("Bell, shelves, cortes (Low/High cut), notch, band pass e all pass.");break;
    case Freq:t=u("Centro ou ponto de corte da banda. No gráfico, arraste o ponto.");break;case Gain:t=u("Quanto a banda realça ou corta, em dB.");break;
-   case Q:t=u("Largura: Q alto = estreito, Q baixo = largo.");break;case Slope:t=u("Inclinação do corte: 12 a 48 dB/oct ou Brickwall.");break;
+   case Q:t=u("Largura: Q alto = estreito, Q baixo = largo. Nos cortes, Q alto realça a frequência do corte.");break;case Slope:t=u("Inclinação do corte: 12 a 48 dB/oct ou Brickwall.");break;
    case Chan:t=u("Onde a banda age: Stereo, Mid (centro), Side (laterais), Left ou Right.");break;
    case Thresh:t=u("Nível a partir do qual a banda dinâmica age.");break;case Ratio:t=u("Força da ação dinâmica acima do threshold.");break;
    case Atk:t=u("Velocidade com que a banda dinâmica reage.");break;case Rel:t=u("Tempo para a banda dinâmica voltar.");break;
@@ -98,12 +99,15 @@ struct Panel:AudioProcessorEditor,private Timer{
    default:
     if(key==Wet)t=u("Proporção do sinal equalizado.");else if(key==Output)t=u("Ganho final, em dB.");
     else if(key==PhaseMode)t=u("Zero Latency: sem atraso. Natural Phase: fase próxima do analógico. Linear Phase: sem desvio de fase, com latência. \"+ HF\": curva analógica nos agudos.");
+    else if(key==Smooth)t=u("Procura sozinho as ressonâncias que sobram acima do resto do som e abaixa só elas, sem latência. A área laranja mostra o que ele tira.");
+    else if(key==SmoothDepth)t=u("Quanto o Smooth abaixa as ressonâncias.");
+    else if(key==SmoothSharp)t=u("Alto: corte estreito, só na ressonância. Baixo: corte mais largo e macio.");
     else if(key==Delta)t=u("Ouve só a diferença: o que o EQ está tirando ou somando.");}
   const bool choice=dynamic_cast<AudioParameterChoice*>(rack.pars[key])!=nullptr;
   return (par(key)?par(key)->getName(40):Str())+"   "+display(key)+"\n"+t+(t.isEmpty()?"":"\n")+(choice?u("Clique: escolhe"):u("Arraste: ajusta  ·  Shift: fino  ·  Duplo clique: padrão  ·  Botão direito: digitar"));}
  void mouseMove(const MouseEvent&e)override{hover={px(e),py(e)};hint.move(hover,drag>=0?Str():hintFor(hit(e)));if(IS_EQ)repaint();}
  void mouseExit(const MouseEvent&)override{hint.clear();hover={-1,-1};}
- Panel(Rack&r):AudioProcessorEditor(r),rack(r){slot=std::clamp(r.page.load()-1,0,1);scPage=!IS_EQ&&r.page>0;if(!IS_EQ)s=int(v(Order));setSize(W,H);setResizable(true,true);setResizeLimits(840,518,1800,1110);getConstrainer()->setFixedAspectRatio(double(W)/H);if(IS_EQ)setWantsKeyboardFocus(true);startTimerHz(50);hits.reserve(90);}
+ Panel(Rack&r):AudioProcessorEditor(r),rack(r){slot=std::clamp(r.page.load()-1,0,1);scPage=!IS_EQ&&r.page>0;if(!IS_EQ)s=int(v(Order));const int largura_=std::max(W,prisma::ui::inicial(W,H));setSize(largura_,roundToInt(double(largura_)*H/W));setResizable(true,true);setResizeLimits(840,518,1800,1110);getConstrainer()->setFixedAspectRatio(double(W)/H);if(IS_EQ)setWantsKeyboardFocus(true);startTimerHz(50);hits.reserve(90);}
  ~Panel()override{rack.monitor=-1;rack.listen=-1;}
  float v(int i){return rack.val(i);}
  // Unico acesso do painel aos parametros: nulo quando o indice sai da tabela ou o parametro nao existe neste plugin
@@ -116,7 +120,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  void set(int i,float val){if(auto*p=rack.pars[i]){p->beginChangeGesture();p->setValueNotifyingHost(p->convertTo0to1(val));p->endChangeGesture();}}
  void reset(){for(int k=0;k<Total;k++)if(k<RouteSC||k>=Ext)if(auto*p=rack.pars[k])set(k,p->convertFrom0to1(p->getDefaultValue()));rack.listen=-1;}
  void select(int i){s=i;rack.listen=-1;aberta=true;lugar();}
- bool emCima=false;void lugar(){const int j=s*Count;emCima=yy(v(j+Shape)>=3?0:v(j+Gain))>520;}
+ bool emCima=false;void lugar(){const int j=s*Count;const float gn=v(j+Shape)>=3?0:v(j+Gain),rg=v(j+Shape)<3?v(j+prism::Range):0;emCima=yy(std::min(gn,gn+rg))>(rg!=0?(v(j+Free)?460:512):520);} // a alca do Range tambem nao pode ficar sob a paleta
  float lr[2]{};bool aberta=false; // paleta da banda selecionada (so interface, nao vai para o estado)
  // Shift: o ponto anda um decimo do que o mouse anda, a partir de onde o arraste comecou
  juce::Point<float> fino(const MouseEvent&e){const float x=float(px(e)),y=float(py(e));if(!e.mods.isShiftDown())return {x,y};
@@ -127,13 +131,13 @@ struct Panel:AudioProcessorEditor,private Timer{
   if(IS_EQ){
    select(0);for(int i=0;i<N;i++)set(i*Count+On,0);
    auto band=[&](int i,int type,float hz,float gain,float q,float amount=0,bool ext=false){
-    int b=i*Count;set(b+On,1);set(b+Shape,type);set(b+Freq,hz);set(b+Gain,gain);set(b+Q,q);set(b+prism::Range,amount);set(b+Source,ext);set(b+Thresh,-30);
+    int b=i*Count;set(b+On,1);set(b+Shape,type);set(b+Freq,hz);set(b+Gain,gain);set(b+Q,type==1||type==2?std::pow(q/.71f,1/.47f):q*1.41421356f);set(b+prism::Range,amount);set(b+Source,ext);set(b+Thresh,-30);
     if(ext){set(b+Free,1);set(b+Low,90);set(b+High,8000);}
    };
    if(a==1){band(0,3,78,0,.707);band(1,0,290,-1,1.1,-2);band(2,0,3200,1,1,-1.5);band(3,2,11000,1.5,.7);}
    if(a==2){band(0,0,7200,0,2,-6);set(Atk,.5);set(Rel,65);}
-   if(a==3){band(0,0,2300,0,.72,-4,true);set(Atk,7);}
-   if(a==4){band(0,0,65,0,.95,-5,true);set(Atk,.6);set(Low,30);set(High,180);}
+   if(a==3){band(0,0,2300,0,.72,-4,true);set(Atk,7);set(Rel,125);}
+   if(a==4){band(0,0,65,0,.95,-5,true);set(Atk,.6);set(Rel,125);set(Low,30);set(High,180);}
    if(a==5){band(0,3,100,0,.707);set(Chan,2);band(1,2,10500,.7,.7);set(Count+Chan,2);}
    // v15: presets por finalidade (mixagem e master)
    if(a==6){band(0,3,80,0,.707);set(Slope,1);}
@@ -213,14 +217,14 @@ struct Panel:AudioProcessorEditor,private Timer{
  void bandMenu(const MouseEvent&e,int j){
   PopupMenu m,sh,channels;bool dyn=v(j+prism::Range)!=0;
   m.addItem(1,dyn?"Make Static":"Make Dynamic");
-  if(dyn)m.addItem(2,"Sidechain externo  3/4",true,v(j+Source));
+  if(dyn)m.addItem(2,"External sidechain  3/4",true,v(j+Source));
   m.addSeparator();
   for(int id:{Shape,Chan}){
    auto*c=dynamic_cast<AudioParameterChoice*>(rack.pars[j+id]);int i=0;
    for(auto t:c->choices){(id==Shape?sh:channels).addItem((id==Shape?10:20)+i,t,true,v(j+id)==i);i++;}
   }
   m.addSubMenu("Shape",sh);m.addSubMenu("Stereo / Mid / Side",channels);
-  m.addSeparator();m.addItem(3,v(j+On)?"Desativar":"Ativar");m.addItem(4,"Excluir banda");
+  m.addSeparator();m.addItem(3,v(j+On)?"Disable":"Enable");m.addItem(4,"Delete band");
   m.showMenuAsync(PopupMenu::Options().withTargetScreenArea({e.getScreenX(),e.getScreenY(),1,1}),[safe=SafePointer<Panel>(this),j,dyn](int n){
    if(!safe||!n)return;
    if(n==1)safe->dynamic(j,!dyn);
@@ -256,13 +260,13 @@ struct Panel:AudioProcessorEditor,private Timer{
    namespace A=prisma::analog;constexpr int ink=0xece6dc,tinta=0xb9adc9,led=0xdf91ff;
    auto abtn=[&](Box r,Str label,int id,bool lit=false){A::chip(g,r.toFloat(),lit);txt(r.reduced(5,0),label,lit?0xffffff:ink,14,true);hits.push_back({r,id});};
    auto afield=[&](Box r,Str label,int id){auto*p=rack.pars[id];if(!p)return;A::chip(g,r.toFloat(),false,false);
-    txt(r.withHeight(19).translated(0,3),label,tinta,12,true);txt(r.withTrimmedTop(18),display(id),dynamic_cast<AudioParameterChoice*>(p)?led:ink,15,true);hits.push_back({r,id});};
+    txt(r.withHeight(19).translated(0,3),label,tinta,12,true);txt(r.withTrimmedTop(18),display(id),dynamic_cast<AudioParameterChoice*>(p)?led:ink,15,true);hits.push_back({r,id,r});};
    auto aknob=[&](int x,int y,int r,int id,Str name){auto*p=rack.pars[id];if(!p)return;
     A::knob(g,float(x),float(y),float(r),p->getValue(),true,drag==id);
-    txt({x-60,y-r-22,120,18},name,tinta,13,true);txt({x-60,y+r+3,120,20},display(id),ink,15,true);hits.push_back({{x-r-14,y-r-22,2*r+28,2*r+46},id});};
-   for(auto q:{juce::Point<float>(10,10),{1190,10},{10,730},{1190,730}})A::parafuso(g,q.x,q.y,4.5f);
-   abtn({242,11,180,32},presets.current.isEmpty()?Str("PRESETS   v"):presets.current+"   v",-50,false);
-   abtn({430,11,38,32},"A",-51,!ab.onB);abtn({474,11,38,32},"B",-52,ab.onB);
+    txt({x-60,y-r-20,120,18},name.toUpperCase(),ink,13,true);const Box campo(x-50,y+r+3,100,25);A::campo(g,campo.toFloat());txt(campo.reduced(14,0),display(id),led,15,true);hits.push_back({{x-r-8,y-r-20,2*r+16,2*r+50},id,campo});};
+   
+   prisma::ui::topo(g,{230,12,190,34},presets.current,{428,12,40,34},{474,12,40,34},ab.onB);
+   hits.push_back({{230,12,190,34},-50});hits.push_back({{428,12,40,34},-51});hits.push_back({{474,12,40,34},-52});
    {const float d=prisma::ui::toDb(rack.out.load());outHold.update(d);
     txt({522,11,40,32},"OUT",tinta,13,true);
     // L e R em segmentos horizontais, de -48 a 0 dBFS; a marca branca e o pico retido
@@ -272,8 +276,8 @@ struct Panel:AudioProcessorEditor,private Timer{
      txt({562,int(r.getY())-1,12,13},c?"R":"L",tinta,11,true);}
     {const float hx=576+168*std::clamp((outHold.v+48)/48,0.f,1.f);g.setColour(col(ink));g.fillRect(hx-1,14.f,2.f,25.f);}
     txt({748,11,58,32},prisma::ui::dbText(d),d>-.5f?0xff6b7d:ink,15,true);hits.push_back({{522,11,284,32},-53});}
-   abtn({812,11,95,32},"Match EXT",-6);abtn({916,11,163,32},display(PhaseMode)+(v(Exact)>0?" + HF":"")+"  v",PhaseMode,true);abtn({1088,11,88,32},"Delta",Delta,v(Delta));
-   A::visor(g,{20.f,92.f,1160.f,632.f});
+   abtn({812,12,95,34},"Match EXT",-6);abtn({914,12,166,34},display(PhaseMode)+(v(Exact)>0?" + HF":"")+"  v",PhaseMode,true);abtn({1088,12,88,34},"Delta",Delta,v(Delta));
+   A::visor(g,{20.f,94.f,1160.f,630.f});
    for(int c=0;c<(local(Source)?2:1);c++){
     Path p;p.startNewSubPath(52,690);float sr=rack.fs;
     for(int k=1;k<1024;k++){double hz=k*sr/2048;if(hz<20||hz>20000)continue;p.lineTo(xx(hz),690-6.2*std::clamp(88+db(spectrum[c][k]),0.,90.));}
@@ -288,6 +292,9 @@ struct Panel:AudioProcessorEditor,private Timer{
    for(int j=-21;j<=21;j+=6)g.drawHorizontalLine(int(yy(j)),52,1148);
    for(int j=-24;j<=24;j+=6)txt({22,int(yy(j))-10,28,20},(j>0?"+":"")+Str(j),0xc9bfd6,13,true,Justification::centredRight);
    for(int j=-24;j<=24;j+=6){g.setColour(col(j?0x233043:0x627089));g.drawHorizontalLine(yy(j),47,1149);txt({1148,int(yy(j))-10,31,20},Str(j),0xc9bfd6,13,true);}
+   if(v(Smooth)>0){ // o que o supressor esta tirando agora, pendurado na linha de 0 dB
+    Path tira;tira.startNewSubPath(float(xx(Suave::hz(0))),float(yy(0)));for(int b=0;b<rack.suave.bandas;b++)tira.lineTo(float(xx(Suave::hz(b))),float(yy(-rack.suave.mostra[b].load())));
+    tira.lineTo(float(xx(Suave::hz(rack.suave.bandas-1))),float(yy(0)));tira.closeSubPath();g.setColour(col(0xff9a4a).withAlpha(.38f));g.fillPath(tira);g.setColour(col(0xff9a4a));g.strokePath(tira,PathStrokeType(1.3f));}
    int active[N],count=0;for(int i=0;i<N;i++)if(v(i*Count+On))active[count++]=i;
    using Z=std::complex<double>;Path path;double sr=rack.fs*(v(PhaseMode)==1?2:1);
    if(rate!=sr){rate=sr;for(int k=0;k<=320;k++){const double turn=3.14159265*20*pow(1000.,k/320.)/sr;flat[k]=turn;bent[k]=tan(std::min(3.14159265*.475,turn));}}
@@ -298,7 +305,7 @@ struct Panel:AudioProcessorEditor,private Timer{
     int i=active[a],j=i*Count;auto&cache=curves[i];
     int channel=int(v(j+Chan));used[channel]=true;double gain=v(j+Gain);
     int type=v(j+Shape),n=type==3||type==4?1+cutSteps(j):1;
-    double hz=v(j+Freq),q0=v(j+Q),blend=v(j+Parallel)*.01;const bool fine=v(Exact)>0&&type<5&&n<5;const double*omega=fine?flat:bent;auto warp=[fine,sr](double f){const double turn=3.14159265*std::min(.475,f/sr);return fine?turn:tan(turn);};
+    const bool nova=v(Voicing)>0;double hz=v(j+Freq),q0=qReal(nova,type,v(j+Q)),blend=v(j+Parallel)*.01;const bool fine=v(Exact)>0&&(type<5||(nova&&type==6))&&n<5;const double*omega=fine?flat:bent;auto warp=[fine,sr](double f){const double turn=3.14159265*std::min(.475,f/sr);return fine?turn:tan(turn);};
     if(cache.sr!=sr||cache.hz!=hz||cache.q!=q0||cache.gain!=gain||cache.type!=type||cache.n!=n||cache.blend!=blend||cache.fine!=fine){cache.fine=fine;
      cache.sr=sr;cache.hz=hz;cache.q=q0;cache.gain=gain;cache.type=type;cache.n=n;cache.blend=blend;
      double pre=warp(hz),A=amp(.5*gain);
@@ -306,7 +313,7 @@ struct Panel:AudioProcessorEditor,private Timer{
       Z u(0,omega[k]/pre),h=1;
      if(n>4)for(const auto& t:walls){const Z a=type==3?1./u:u;h*=(a*a/(t.z*t.z)+1.)/(a*a/(t.w*t.w)+a/(t.w*t.q)+1.);}
      else for(int z=0;z<n;z++){
-      double q=n==1?q0:.5/cos((2*z+1)*3.14159265/(4*n));
+      double q=n==1?q0:.5/cos((2*z+1)*3.14159265/(4*n))*(nova&&z==n-1?q0*1.41421356:1);
       Z t=type==1?u*sqrt(A):type==2?u/sqrt(A):u;
       Z D=t*t+t/q+1.;
       switch(type){
@@ -322,12 +329,12 @@ struct Panel:AudioProcessorEditor,private Timer{
     }
     for(int k=0;k<=320;k++)totals[channel][k]+=cache.data[k];
     if(type<3&&v(j+prism::Range)!=0){
-     double q=focusedQ(q0),pre=warp(hz);
+     double q=nova?q0:focusedQ(q0),pre=warp(hz);const int forma=nova?type:0;
      double rg=v(j+prism::Range),reduction=std::copysign(double(rack.gr[i].load()),rg);
      double m=amp(.5*rg),now=amp(.5*reduction);
      for(int k=0;k<=320;k++){
       double u=omega[k]/pre,term=(1-u*u)*q/u,t=term*term;
-      auto bell=[&](double A){return 10*log10((t+A*A)/(t+1/(A*A)));};
+      auto bell=[&](double A){if(!forma)return 10*log10((t+A*A)/(t+1/(A*A)));const double A2=A*A,x=u*u*(forma==1?A:1/A),b=x/(q*q),o=forma==1?A2-x:1-x*A2;return 10*log10((o*o+b*A2)/((1-x)*(1-x)+b));};
       double amount=bell(now);motion[channel][k]+=amount;
       if(channel==selected)limit[k]+=i==s?bell(m):amount;
      }
@@ -376,7 +383,11 @@ struct Panel:AudioProcessorEditor,private Timer{
       rect({dx-9,dest-6,18,12},tone,4);g.setColour(col(bg));g.drawHorizontalLine(dest,dx-5,dx+5);
       hits.push_back({{dx-13,dest-11,26,22},-19});
      }
-     g.setColour(col(tone).withAlpha(.52f));g.drawLine(x,y,x,dest,4);g.drawHorizontalLine(dest,x-7,x+7);}
+     g.setColour(col(tone).withAlpha(.52f));g.drawLine(x,y,x,dest,4);g.drawHorizontalLine(dest,x-7,x+7);
+     // Setinha: anda do ponto ate o Range conforme a banda comprime ou realca agora; o numero aparece quando ela age.
+     if(v(j+On)){const float agora=rack.gr[i].load(),faixa=std::abs(v(j+prism::Range)),a=std::clamp(agora/std::max(.1f,faixa),0.f,1.f),ys=y+(dest-y)*a;
+      Path seta;seta.addTriangle(x-6.f,ys,x-19.f,ys-7,x-19.f,ys+7);g.setColour(col(bg));g.strokePath(seta,PathStrokeType(3.f));g.setColour(C(0xffffc83a));g.fillPath(seta);
+      if(agora>=.1f){const Box n(x-68,int(ys)-9,46,18);rect(n,bg,4);txt(n,(v(j+prism::Range)>0?"+":"-")+Str(agora,1),0xffc83a,12,true);}}}
     g.setColour(col(tone));g.fillEllipse(x-8.f,y-8.f,16,16);
     if(i==s&&aberta){g.drawEllipse(x-12.f,y-12.f,24,24,1.5f);
      Box tag(std::clamp(x-88,30,984),(local(prism::Range)>0&&y<640)||y<135?y+20:y-49,176,30);rect(tag,0x243244);txt(tag,display(j+Freq)+"   "+((v(j+Shape)==3||v(j+Shape)==4)?display(j+Slope):v(j+Shape)>=3?display(j+Shape):display(j+Gain)),white,15,true);}
@@ -387,52 +398,56 @@ struct Panel:AudioProcessorEditor,private Timer{
     const double hz=20*pow(1000.,std::clamp((hover.x-52)/1096.,0.,1.)),gdb=(400-hover.y)/11.6;
     const int bin=std::clamp(int((hover.x-52)/3.425+.5),0,320);const double curve=sumBins[bin]+live[bin];
     g.setColour(col(white).withAlpha(.16f));g.drawVerticalLine(hover.x,110,690);g.drawHorizontalLine(hover.y,52,1148);
-    const Str t=(hz>=1000?Str(hz/1000,2)+" kHz":Str(int(hz+.5))+" Hz")+"   "+(gdb>0?"+":"")+Str(gdb,1)+" dB   "+Str::fromUTF8("·")+"   curva "+(curve>0?"+":"")+Str(curve,1)+" dB";
+    const Str t=(hz>=1000?Str(hz/1000,2)+" kHz":Str(int(hz+.5))+" Hz")+"   "+(gdb>0?"+":"")+Str(gdb,1)+" dB   "+Str::fromUTF8("·")+"   curve "+(curve>0?"+":"")+Str(curve,1)+" dB";
     Box r(std::clamp(hover.x+12,56,1148-256),std::clamp(hover.y-34,112,664),256,24);rect(r,0x0b1019,5);txt(r,t,white,13,true);}
    // Prisma Analog (v13): faixa curta com Mix, Output, mensagem e latencia; os controles da banda so aparecem com a
    // banda selecionada, numa paleta que fica do lado oposto ao ponto (Escape ou clique vazio fecha).
-   abtn({20,54,150,32},"Mix   "+display(Wet),Wet);abtn({176,54,190,32},"Output   "+display(Output),Output);
-   {const Str msg=timeout?message:softWall()?pt("Linear Phase: nesta frequência o Brickwall sai mais suave que a curva"):!aberta?pt("Duplo clique cria banda (Low cut de 20 a 30 Hz)   /   Clique num ponto para editar")
+   for(int k=0;k<2;k++){const Box r(26+k*186,63,180,28);const int id=k?int(Output):int(Wet);A::chip(g,r.toFloat(),false,false);
+    txt({r.getX()+10,63,60,28},k?"OUTPUT":"MIX",tinta,12,true,Justification::centredLeft);A::slider(g,{float(r.getX()+66),71.f,54.f,12.f},rack.pars[id]->getValue());txt({r.getX()+122,63,56,28},display(id),led,13,true);hits.push_back({r,id,{r.getX()+122,63,56,28}});}
+   {const Str msg=timeout?message:softWall()?pt("Linear Phase: nesta frequência o Brickwall sai mais suave que a curva"):!aberta?pt("Duplo clique cria banda   /   Clique num ponto edita")
      :dyn?pt("Arraste a alça colorida para o Range   /   Escape fecha"):pt("Roda: Slope nos cortes, Q nas demais   /   Shift: fino   /   Escape fecha");
-    txt({376,54,520,32},msg,tinta,13);}
-   {const int lag=rack.getLatencySamples();txt({900,54,276,32},Str::fromUTF8("Latência   ")+(lag?Str(lag)+" amostras  ("+Str(1000.*lag/std::max(1.,double(rack.fs)),1)+" ms)":Str("zero")),tinta,13,true,Justification::centredRight);}
+    abtn({404,63,92,28},"SMOOTH",Smooth,v(Smooth)>0);
+    if(v(Smooth)>0)for(int k=0;k<2;k++){const Box r(502+k*186,63,180,28);const int id=k?SmoothSharp:SmoothDepth;A::chip(g,r.toFloat(),false,false);
+     txt({r.getX()+10,63,60,28},k?"SHARP":"DEPTH",tinta,12,true,Justification::centredLeft);A::slider(g,{float(r.getX()+66),71.f,54.f,12.f},rack.pars[id]->getValue());txt({r.getX()+122,63,56,28},display(id),led,13,true);hits.push_back({r,id,{r.getX()+122,63,56,28}});}
+    else txt({504,61,384,32},msg,tinta,13);}
+   {const int lag=rack.getLatencySamples();txt({892,61,276,32},Str::fromUTF8("Latency   ")+(lag?Str(lag)+" samples  ("+Str(1000.*lag/std::max(1.,double(rack.fs)),1)+" ms)":Str("0")),tinta,13,true,Justification::centredRight);}
    if(aberta){
     // lugar fixo: centrada, embaixo; sobe so quando o ponto da banda, ao ser escolhido ou solto, cairia sob ela
-    const bool livre=dyn&&local(Free);const int pw=dyn?1044:(local(Shape)<3?640:470),ph=livre?176:124;
+    const bool livre=dyn&&local(Free);const int pw=dyn?1044:(local(Shape)<3?640:470),ph=livre?200:148;
     const int x0=(W-pw)/2,y0=emCima?126:686-ph;
     A::bandeja(g,{float(x0),float(y0),float(pw),float(ph)},12,false);
     abtn({x0+pw-38,y0+8,28,24},"x",-71);
-    abtn({x0+16,y0+12,112,28},local(On)?"Active":"Bypass",b+On,local(On));
-    abtn({x0+16,y0+46,112,28},display(b+Shape),b+Shape);
-    abtn({x0+16,y0+80,112,28},display(b+Chan),b+Chan,true);
-    aknob(x0+196,y0+64,24,b+Freq,"Frequency");
-    if(local(Shape)<3)aknob(x0+306,y0+64,24,b+Gain,"Gain");
-    else if(local(Shape)==3||local(Shape)==4)afield({x0+256,y0+40,100,48},"Slope",b+Slope);
-    if(!((local(Shape)==3||local(Shape)==4)&&local(Slope)))aknob(x0+416,y0+64,24,b+Q,"Q");
+    abtn({x0+16,y0+12,112,36},local(On)?"Active":"Bypass",b+On,local(On));
+    abtn({x0+16,y0+56,112,36},display(b+Shape),b+Shape);
+    abtn({x0+16,y0+100,112,36},display(b+Chan),b+Chan,true);
+    aknob(x0+194,y0+71,40,b+Freq,"Frequency");
+    if(local(Shape)<3)aknob(x0+304,y0+71,40,b+Gain,"Gain");
+    else if(local(Shape)==3||local(Shape)==4)afield({x0+254,y0+48,100,52},"Slope",b+Slope);
+    if(v(Voicing)>0||!((local(Shape)==3||local(Shape)==4)&&local(Slope)))aknob(x0+414,y0+71,40,b+Q,"Q");
     if(dyn){
-     abtn({x0+474,y0+12,130,28},"Dynamic ON",-15,true);
-     abtn({x0+474,y0+46,130,28},local(Source)?"Sidechain 3/4":"SC   /   Interno",b+Source,local(Source));
-     txt({x0+474,y0+80,130,28},Str((local(prism::Range)>0?1:-1)*rack.gr[s].load(),1)+" dB",0xffc83a,16,true);
+     abtn({x0+474,y0+12,130,36},"Dynamic ON",-15,true);
+     abtn({x0+474,y0+56,130,36},local(Source)?"Sidechain 3/4":"SC   /   Internal",b+Source,local(Source));
+     txt({x0+474,y0+100,130,36},(rack.gr[s].load()<.05f?Str("0.0"):Str((local(prism::Range)>0?1:-1)*rack.gr[s].load(),1))+" dB",0xffc83a,16,true);
      int keys[]={Thresh,prism::Range,Ratio,Parallel,Atk,Rel,Mode,Free};
-     const char* labels[]={"Threshold","Range","Ratio","Blend","Attack","Release","Detector","Filtro"};
-     for(int k=0;k<8;k++)afield({x0+614+k%4*96,y0+10+k/4*54,92,50},labels[k],b+keys[k]);
-     if(livre){afield({x0+16,y0+124,140,44},"Low cut",b+Low);afield({x0+162,y0+124,140,44},"High cut",b+High);
-      txt({x0+310,y0+128,400,36},"Os cortes afetam apenas o detector",tinta,14);}
-    }else if(local(Shape)<3)abtn({x0+474,y0+44,150,36},"Make Dynamic",-15);
+     const char* labels[]={"Threshold","Range","Ratio","Blend","Attack","Release","Detector","Filter"};
+     for(int k=0;k<8;k++)afield({x0+612+k%4*97,y0+34+k/4*54,93,50},labels[k],b+keys[k]);
+     if(livre){afield({x0+16,y0+148,140,44},"Low cut",b+Low);afield({x0+162,y0+148,140,44},"High cut",b+High);
+      txt({x0+310,y0+152,400,36},"Os cortes afetam apenas o detector",tinta,14);}
+    }else if(local(Shape)<3)abtn({x0+474,y0+54,150,40},"Make Dynamic",-15);
    }
   }else{
    button({238,13,112,35},"Compressor",-8,!scPage);
    button({358,13,125,35},v(RouteSC)?"Sidechain *":"Sidechain",-9,scPage);
    if(scPage){
-    button({508,13,114,35},pt("Só Comp"),RouteSC,!v(RouteSC));
-    button({631,13,114,35},pt("Só SC"),RouteSC,v(RouteSC)==1);
+    button({508,13,114,35},pt("Comp only"),RouteSC,!v(RouteSC));
+    button({631,13,114,35},pt("SC only"),RouteSC,v(RouteSC)==1);
     button({754,13,122,35},"Comp + SC",RouteSC,v(RouteSC)==2);
-    button({900,13,121,35},"Ouvir envio",-10,rack.monitor==slot);
+    button({900,13,121,35},"Listen SC",-10,rack.monitor==slot);
     button({1030,13,144,35},"SC Delta",-11,rack.monitor==2);
-    const char* presets[]={"Kick > 808","Kick > Melodia","808 > Melodia","Kick + 808 > Melodia","Split 3 / 4","Voz > Beat"};
+    const char* presets[]={"Kick > 808","Kick > Melody","808 > Melody","Kick + 808 > Melody","Split 3 / 4","Vocal > Beat"};
     for(int i=0;i<6;i++)button({20+i*194,61,186,33},presets[i],-40-i);
    }else{
-    button({512,13,172,35},"Modo     "+display(Order),Order,true);
+    button({512,13,172,35},"Mode     "+display(Order),Order,true);
     button({835,13,106,35},"Reset",-20);button({948,13,107,35},"Kick > 808",-24);button({1062,13,112,35},"Mix Bus",-25);
     button({22,61,101,33},v(b+On)?"Active":"Bypass",b+On,v(b+On));
     button({134,61,161,33},v(b+Source)?"External   3 / 4":"Internal",b+Source,v(b+Source),mint);
@@ -440,7 +455,7 @@ struct Panel:AudioProcessorEditor,private Timer{
     button({445,61,132,33},display(b+Chan),b+Chan);
     button({587,61,186,33},"Stereo link   "+display(b+Link),b+Link);
     button({784,61,112,33},"Delta",Delta,v(Delta),mint);
-    if(v(RouteSC)==1)button({911,61,263,33},pt("Só SC    /    Ativar principal"),-17,true,mint);
+    if(v(RouteSC)==1)button({911,61,263,33},pt("SC only    /    Enable main"),-17,true,mint);
     else txt({910,61,264,33},"OUT    "+Str(db(rack.out),1)+" dBFS",rack.out>1?0xff8075:grey,16,true);
    }
    rect({20,105,1160,340},0x111c2b);
@@ -468,22 +483,22 @@ struct Panel:AudioProcessorEditor,private Timer{
    Box capBox(921,std::clamp(int(capY)-13,108,415),208,26);
    rect(capBox,0x473324,5);txt(capBox,"Range   /   max. "+Str(cap,1)+" dB",gold,15,true);
    hits.push_back({{55,y-15,1086,30},-18});
-   txt({21,450,238,26},v(b+Source)?"Disparo externo   3 / 4":"Entrada",0x94b3f2,15,true);
-   txt({261,450,143,26},pt("Saída"),mint,15,true);
+   txt({21,450,238,26},v(b+Source)?"External trigger   3 / 4":"Input",0x94b3f2,15,true);
+   txt({261,450,143,26},pt("Output"),mint,15,true);
    float red=scPage?rack.reduction[slot].load():rack.gr[int(v(Order))].load();
-   txt({421,450,257,26},pt("Redução    ")+Str(red,1)+" dB",gold,16,true);
+   txt({421,450,257,26},pt("Reduction    ")+Str(red,1)+" dB",gold,16,true);
    if(scPage){
-    button({698,449,123,29},"Banda 1",-12,!slot);button({830,449,123,29},"Banda 2",-13,slot);
-    button({962,449,212,29},v(b+On)?"Banda ativa":"Banda desligada",b+On,v(b+On));
+    button({698,449,123,29},"Band 1",-12,!slot);button({830,449,123,29},"Band 2",-13,slot);
+    button({962,449,212,29},v(b+On)?"Band on":"Band off",b+On,v(b+On));
    }else{
     txt({710,450,460,26},"Arraste a linha branca para ajustar o threshold",grey,15);
    }
    rect({20,487,1160,126},0x141f30);
    dial(99,551,b+Thresh,"Threshold");dial(244,551,b+Atk,"Attack");dial(390,551,b+Rel,v(b+prism::Grid)?"Release  /  Sync":"Release",mint);
    if(scPage||v(Order)==2)dial(537,551,b+Ratio,"Ratio");
-   else field({475,524,124,51},v(Order)?"Curva":"Ratio",b+Shape);
+   else field({475,524,124,51},v(Order)?"Curve":"Ratio",b+Shape);
    dial(680,551,b+prism::Range,"Range");dial(822,551,b+Knee,"Knee");
-   if(scPage){dial(961,551,b+Hold,"Hold");dial(1103,551,b+Trim,"Ganho do envio");}
+   if(scPage){dial(961,551,b+Hold,"Hold");dial(1103,551,b+Trim,"Key gain");}
    else{dial(961,551,b+Gain,"Makeup");dial(1103,551,Wet,"Mix");}
    field({20,625,113,50},"Tempo",Clock);
    if(v(Clock))field({140,625,131,50},"BPM",Manual);
@@ -493,7 +508,7 @@ struct Panel:AudioProcessorEditor,private Timer{
     int x1=int(fpos(v(b+Freq))),x2=int(fpos(v(b+Q)));
     rect({406,618,576,60},0x111d2b);
     txt({419,619,158,22},display(b+Freq),mint,15,true,Justification::centredLeft);
-    txt({583,619,227,22},pt("FAIXA DE REDUÇÃO"),grey,13,true);
+    txt({583,619,227,22},pt("TARGET RANGE"),grey,13,true);
     txt({808,619,160,22},display(b+Q),mint,15,true,Justification::centredRight);
     rect({434,645,522,25},0x253448,3);rect({x1,645,std::max(1,x2-x1),25},0x236557,3);
     // Rotulo da escala que cairia sob um puxador some (o puxador por cima tirava o contraste do numero).
@@ -504,25 +519,25 @@ struct Panel:AudioProcessorEditor,private Timer{
      rect({start,642,13,31},mint,4);g.setColour(col(bg));g.drawVerticalLine(start+6,650,665);
      hits.push_back({{start-2,640,17,35},side?-32:-31});
     }
-    button({991,619,181,27},"Toda a faixa",-14);
-    button({991,650,181,27},extra?"Fechar":"Mais ajustes",-16,extra);
-    if(!extra)field({20,682,155,49},"Entrada",b+Pick);
+    button({991,619,181,27},"Full range",-14);
+    button({991,650,181,27},extra?"Close":"More",-16,extra);
+    if(!extra)field({20,682,155,49},"Input",b+Pick);
    }else{
     field({403,625,142,50},"Lookahead",Ahead);field({554,625,141,50},"Output",Output);
     if(!v(b+prism::Grid))field({704,625,143,50},"Release auto",b+AutoR);
-    else txt({704,625,143,50},"Tempo fixo",mint);
-    button({855,625,319,50},extra?"Fechar ajustes":"Mais ajustes",-16,extra);
+    else txt({704,625,143,50},"Fixed time",mint);
+    button({855,625,319,50},extra?"Close":"More",-16,extra);
    }
    if(extra){
     if(scPage){
-     field({20,683,155,48},"Fonte",b+Source);field({184,683,155,48},"Filtro do envio",b+Free);
+     field({20,683,155,48},"Source",b+Source);field({184,683,155,48},"Key filter",b+Free);
      if(v(b+Free)){field({348,683,153,48},"Low cut",b+Low);field({510,683,153,48},"High cut",b+High);}
-     field({672,683,153,48},"Detector",b+Mode);field({834,683,153,48},"Link",b+Link);field({996,683,178,48},"Processar",b+Chan);
+     field({672,683,153,48},"Detector",b+Mode);field({834,683,153,48},"Link",b+Link);field({996,683,178,48},"Target",b+Chan);
     }else{
-     field({20,683,170,48},pt("Saturação"),b+prism::Colour);field({201,683,153,48},"Hold",b+Hold);
-     field({365,683,155,48},"Ganho detector",b+Trim);field({531,683,155,48},pt("Compensação"),b+Makeup);
-     if(v(Order)==2)field({697,683,190,48},pt("Ação"),b+Action);
-     field({898,683,276,48},"Canal do detector",b+Pick);
+     field({20,683,170,48},pt("Colour"),b+prism::Colour);field({201,683,153,48},"Hold",b+Hold);
+     field({365,683,155,48},"Detector gain",b+Trim);field({531,683,155,48},pt("Auto makeup"),b+Makeup);
+     if(v(Order)==2)field({697,683,190,48},pt("Action"),b+Action);
+     field({898,683,276,48},"Detector channel",b+Pick);
     }
    }else if(scPage){
     txt({188,687,978,39},!v(RouteSC)?pt("SC desligado. Selecione Só SC ou Comp + SC."):!v(b+On)?"Ative a banda selecionada.":v(b+Source)&&rack.detector[slot]<.00003f?"Sem sinal externo. Envie o disparador para 3/4.":pt("Arraste as pontas para definir a faixa. Range limita a redução."),grey,15);
@@ -531,8 +546,19 @@ struct Panel:AudioProcessorEditor,private Timer{
   prisma::ui::drawHint(g,hint,{0,0,W,H},col(accent));
  }
  int hit(const MouseEvent&e){for(auto i=hits.rbegin();i!=hits.rend();i++)if(i->b.contains(px(e),py(e)))return i->key;return -1;}
+ // Clique parado no numero abre a digitacao; arrastar a partir dele ajusta.
+ int digita=-1;Box campoDigita;
+ bool noCampo(const MouseEvent&e){for(auto i=hits.rbegin();i!=hits.rend();i++)if(i->b.contains(px(e),py(e))){campoDigita=i->campo;return i->campo.contains(px(e),py(e));}return false;}
+ std::unique_ptr<TextEditor> campo;int campoId=-1;
+ void digitar(int i,Box r){
+  fechaCampo(false);campoId=i;campo=std::make_unique<TextEditor>();addAndMakeVisible(*campo);campo->setJustification(Justification::centred);campo->setInputRestrictions(9,"0123456789.,-");
+  const float k=getWidth()/float(W);campo->setFont(Font(16*k,Font::bold));campo->setBounds((r.toFloat()*k).toNearestInt());
+  campo->setText(Str(v(i),2),false);campo->onReturnKey=[this]{fechaCampo(true);};campo->onEscapeKey=[this]{fechaCampo(false);};campo->onFocusLost=[this]{fechaCampo(true);};
+  if(isShowing()){campo->grabKeyboardFocus();campo->selectAll();}}
+ void fechaCampo(bool ok){if(campoId<0)return;const int i=campoId;campoId=-1;const Str s=campo->getText().replaceCharacter(',','.');campo->setVisible(false);
+  if(ok&&s.containsAnyOf("0123456789")){float x=s.getFloatValue();if(i==Output&&!IS_EQ)x=std::clamp(x,-24.f,24.f);else if(auto*q=par(i)){const auto& nr=q->getNormalisableRange();x=std::clamp(x,nr.start,nr.end);}set(i,x);}repaint();}
  void mouseDown(const MouseEvent&e)override{
-  int i=hit(e),j=base();repaint();hint.clear();
+  fechaCampo(true);int i=hit(e),j=base();repaint();hint.clear();digita=-1;
   if(i==-50){presetMenu();return;}
   if(i==-51||i==-52){if(ab.onB!=(i==-52)){ab.toggle(rack);std::fill_n(deleted,N,false);extra=false;}return;}
   if(i==-53){outHold.v=-120;return;}
@@ -542,7 +568,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   if(IS_EQ&&i==j+Source)extra=!v(i);
   if(i==-17){set(RouteSC,0);return;}
   if(i==-18){thresholdDrag=true;drag=j+Thresh;gesto(drag,true);return;}
-  if(i==-15){dynamic(j,!local(prism::Range));extra=false;return;}
+  if(i==-15){dynamic(j,!local(prism::Range));lugar();extra=false;return;}
   if(i==-16){extra=!extra;return;}
   if(scPage){
    if(i==-31||i==-32||i==-33){
@@ -589,11 +615,13 @@ struct Panel:AudioProcessorEditor,private Timer{
    PopupMenu m;int j=0;for(auto t:c->choices){++j;m.addItem(j,t,true,j==int(v(i))+1);}
    m.showMenuAsync(PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({e.getScreenX(),e.getScreenY(),1,1}),[safe=SafePointer<Panel>(this),i](int n){if(safe&&n==99){safe->set(Exact,safe->v(Exact)>0?0:1);safe->repaint();}else if(safe&&n){safe->set(i,n-1);if(i==Order)safe->select(n-1);if(IS_EQ&&i==safe->base()+Shape&&n>=4)safe->dynamic(safe->base(),false);safe->repaint();}});return;
   }
-  drag=i;init=p->getValue();p->beginChangeGesture();
+  if(e.getNumberOfClicks()==1&&noCampo(e))digita=i;
+  drag=i;init=p->getValue();p->beginChangeGesture();horiz=i==Wet||i==Output||(IS_EQ&&(i==SmoothDepth||i==SmoothSharp));
  }
  void mouseDrag(const MouseEvent&e)override{
   if(handle>=0){slideLimit(px(e)+(handle<paired?6:-6));return;}
-  if(drag<0)return;
+  if(drag<0)return;if(e.getDistanceFromDragStart()>2)digita=-1;
+  if(horiz){envia(drag,std::clamp(init+e.getDistanceFromDragStartX()*W/(getWidth()*(e.mods.isShiftDown()?266.f:38.f)),0.f,1.f));repaint();return;}
   if(rangeDrag){
    float amount=std::clamp(init-e.getDistanceFromDragStartY()*H/(11.6f*getHeight()),-24.f,24.f);
    if(std::abs(amount)<.1f)amount=std::copysign(.1f,init);
@@ -603,7 +631,7 @@ struct Panel:AudioProcessorEditor,private Timer{
   else envia(drag,std::clamp(init-e.getDistanceFromDragStartY()/(e.mods.isShiftDown()?1800.f:240.f),0.f,1.f));
   repaint();
  }
- void mouseUp(const MouseEvent&)override{if(IS_EQ&&second>=0)lugar();for(int i:{drag,second,handle})if(i>=0)gesto(i,false);drag=second=handle=-1;thresholdDrag=rangeDrag=false;}
+ void mouseUp(const MouseEvent&)override{if(IS_EQ&&second>=0)lugar();for(int i:{drag,second,handle})if(i>=0)gesto(i,false);drag=second=handle=-1;thresholdDrag=rangeDrag=horiz=false;if(digita>=0){const int i=digita;digita=-1;digitar(i,campoDigita);}}
  void mouseDoubleClick(const MouseEvent&e)override{
   int i=hit(e);if(i>=0){auto*p=rack.pars[i];if(!dynamic_cast<AudioParameterChoice*>(p))set(i,p->convertFrom0to1(p->getDefaultValue()));}
   if(IS_EQ&&i==-1&&Box(52,110,1097,580).contains(px(e),py(e)))addAt(px(e),py(e));

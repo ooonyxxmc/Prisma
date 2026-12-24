@@ -6,6 +6,8 @@
 #pragma once
 #include "tema.h"
 #include "auditoria.h"
+#include <map>
+#include <tuple>
 namespace prisma::ui {
 using juce::Colour;using juce::Graphics;using juce::Path;using juce::ColourGradient;
 // Nomes antigos, agora apontando para o tema (os paineis continuam usando estes).
@@ -26,14 +28,15 @@ inline const Material& material(){
  constexpr long codigo=0;
 #endif
  static const Material m=[]{switch(codigo){
-  case 0x50724d44:return Material{Colour(0xff2e2860),Colour(0xff0e0c22),Colour(0xff272250),Colour(0xffa9b4ff),0}; // Delay: indigo escovado
-  case 0x50724d45:return Material{Colour(0xff2a2d33),Colour(0xff111317),Colour(0xff24272d),Colour(0xffb8c0cc),1}; // Reverb: ardosia
-  case 0x50724d46:return Material{Colour(0xff26303d),Colour(0xff0d1118),Colour(0xff222b37),Colour(0xffaecbe6),0}; // Clip: aco azulado
-  case 0x50724d47:return Material{Colour(0xff17171c),Colour(0xff050507),Colour(0xff141418),Colour(0xffd8d8e4),2}; // Limit: preto polido
-  case 0x50724d41:return Material{Colour(0xff4a4c54),Colour(0xff23242a),Colour(0xff3d3f47),Colour(0xffeef0f6),3}; // Air: titanio acetinado
-  case 0x50724d42:return Material{Colour(0xff26262b),Colour(0xff111114),Colour(0xff1f1f24),Colour(0xffd8d8e0),3}; // De-Esser: aluminio preto (o seletor e o violeta do tema)
-  case 0x50724d43:return Material{Colour(0xff3a2240),Colour(0xff120a16),Colour(0xff311c38),Colour(0xffd6b48a),0}; // Saturation / Tape: ameixa sobre grafite, como a referencia
-  case 0x4f495431:return Material{Colour(0xff2a1a40),Colour(0xff0f0a18),Colour(0xff24173a),Colour(0xffdf91ff),0}; // Autotune: violeta
+  case 0x50724d44:return Material{Colour(0xff4b408a),Colour(0xff2a2355),Colour(0xff352c66),Colour(0xffa9b4ff),0}; // Delay: indigo escovado
+  case 0x50724d45:return Material{Colour(0xff3d3a45),Colour(0xff201e26),Colour(0xff2a2831),Colour(0xffb8c0cc),1}; // Reverb: ardosia
+  case 0x50724d46:return Material{Colour(0xff45587a),Colour(0xff222d42),Colour(0xff2d3a52),Colour(0xffaecbe6),0}; // Clip: aco azulado
+  case 0x50724d47:return Material{Colour(0xff2b2b30),Colour(0xff121215),Colour(0xff1c1c20),Colour(0xffd8d8e4),2}; // Limit: preto polido
+  case 0x50724d41:return Material{Colour(0xffe6dfe6),Colour(0xffbdb5bd),Colour(0xffd2cad2),Colour(0xffffffff),3}; // Air: titanio acetinado
+  case 0x50724d42:return Material{Colour(0xff45424a),Colour(0xff232126),Colour(0xff2d2b31),Colour(0xffd8d8e0),3}; // De-Esser: aluminio preto (o seletor e o violeta do tema)
+  case 0x50724d54:return Material{Colour(0xff4d3a4a),Colour(0xff241a26),Colour(0xff32253a),Colour(0xffd6b48a),0}; // Tape: grafite ameixa, para as bobinas de aluminio saltarem
+  case 0x50724d43:return Material{Colour(0xff59355c),Colour(0xff2d182f),Colour(0xff3c2340),Colour(0xffd6b48a),0}; // Saturation / Tape: ameixa sobre grafite, como a referencia
+  case 0x4f495431:return Material{Colour(0xff6a4585),Colour(0xff3a2350),Colour(0xff452b5e),Colour(0xffdf91ff),0}; // Autotune: violeta
   default:return Material{Colour(0xff1e1a2b),Colour(0xff0d0b14),Colour(0xff1b1727),Colour(0xffdf91ff),0};}}();
  return m;}
 // Azulejo de 512 px com a textura do material, gerado uma vez: superficies pintam com preenchimento em mosaico.
@@ -48,43 +51,40 @@ inline const juce::Image& azulejo(){
   return a;}();
  return im;}
 
-// Escovado horizontal fino, gerado uma vez por tamanho e guardado: a pintura so copia a imagem.
-inline juce::Image escovado(int w,int h){
- static juce::Image cache;static int cw=-1,ch=-1;
- if(w<=0||h<=0)return {};
- if(cache.isValid()&&cw==w&&ch==h)return cache;
- cache=juce::Image(juce::Image::ARGB,w,h,true);cw=w;ch=h;
- juce::Image::BitmapData d(cache,juce::Image::BitmapData::writeOnly);
- juce::uint32 s=0x9e3779b9u; // semente fixa: a textura e sempre a mesma
- for(int y=0;y<h;y++){
-  s=s*1664525u+1013904223u;const float row=float((s>>8)&0xffff)/65535.f;
-  float run=0;
-  for(int x=0;x<w;x++){
-   if((x&15)==0){s=s*1664525u+1013904223u;run=float((s>>8)&0xff)/255.f;}
-   const float v=(row*.7f+run*.3f-.5f)*2.f; // -1..1
-   const float a=std::abs(v)*tema::material::grao*255.f;
-   d.setPixelColour(x,y,(v>0?juce::Colours::white:juce::Colours::black).withAlpha(juce::uint8(juce::jlimit(0.f,255.f,a))));
-  }}
- return cache;}
-
-// Chassi: aluminio preto anodizado, escovado, luz do alto a esquerda e chanfro discreto na borda.
-// accent so tinge a linha fina do topo (a cor do produto e a mesma em todos os modos).
-inline void backdrop(Graphics& g,Colour accent,float w,float h){
- const auto& m=material();
- g.setColour(tema::vazio);g.fillAll();
- g.setGradientFill(ColourGradient(m.alto,0,0,m.baixo,w*.8f,h,false));g.fillRect(0.f,0.f,w,h);
- if(!economico()){g.drawImageAt(escovado(int(w),int(h)),0,0);
-  if(m.textura==2){g.setGradientFill(ColourGradient(juce::Colours::white.withAlpha(.07f),0,0,juce::Colours::transparentWhite,w*.45f,h*.5f,false));g.fillRect(0.f,0.f,w,h);}
-  for(auto q:{juce::Point<float>(9,9),{w-9,9},{9,h-9},{w-9,h-9}})analog::parafuso(g,q.x,q.y,4.f);}
- // chanfro: luz em cima e a esquerda, sombra embaixo e a direita
- g.setColour(juce::Colours::white.withAlpha(.07f));g.fillRect(0.f,0.f,w,1.f);g.fillRect(0.f,0.f,1.f,h);
- g.setColour(juce::Colours::black.withAlpha(.55f));g.fillRect(0.f,h-1.f,w,1.f);g.fillRect(w-1.f,0.f,1.f,h);
- g.setGradientFill(ColourGradient(accent.withAlpha(.85f),0,0,accent.withAlpha(0.f),w*.6f,0,false));g.fillRect(1.f,1.f,w-2,1.f);
+// Chassi da familia: cabecalho de metal preto escovado e, abaixo, a chapa do produto com chanfro e quatro parafusos.
+// Nada de parafuso no cabecalho, ao lado da marca (pedido de 24/12/2026). Pintado uma vez por tamanho e escala fisica:
+// a pintura do painel so copia a imagem.
+inline const juce::Image& chassi(int w,int h,int cabeca,float escala){
+ static std::map<std::tuple<int,int,int,int>,juce::Image> guarda;if(guarda.size()>6)guarda.clear();
+ auto& im=guarda[{w,h,cabeca,int(escala*100)}];if(im.isValid())return im;
+ im=juce::Image(juce::Image::RGB,std::max(1,juce::roundToInt(w*escala)),std::max(1,juce::roundToInt(h*escala)),false);const auto& m=material();
+ {juce::Image::BitmapData d(im,juce::Image::BitmapData::writeOnly);const int W=im.getWidth(),H=im.getHeight(),corte=juce::roundToInt(cabeca*escala);
+  juce::uint32 s=0x9e3779b9u;auto sorte=[&]{s=s*1664525u+1013904223u;return float((s>>8)&0xffff)/65535.f-.5f;};
+  const float grao=economico()?0.f:m.textura==2?.55f:m.textura==3?.8f:1.f;float corrida=0;
+  for(int y=0;y<H;y++){const float linha=sorte(),v=float(y-corte)/std::max(1,H-corte);
+   for(int x=0;x<W;x++){if((x&15)==0)corrida=sorte();const float ruido=sorte();
+    if(y<corte){const float l=26-9.f*y/std::max(1,corte)+(linha*7+corrida*4+ruido*4)*grao;const auto c=juce::uint8(juce::jlimit(0.f,255.f,l));d.setPixelColour(x,y,Colour(c,c,juce::uint8(std::min(255,c+2))));continue;}
+    const float u=float(x)/W,t=juce::jlimit(0.f,1.f,.72f*v+.35f*std::abs(u-.42f));const Colour b=m.alto.interpolatedWith(m.baixo,t);
+    float l=(linha*13+corrida*7+ruido*6)*grao;
+    if(m.textura==1&&!economico()){const float X=x/escala,Y=y/escala,z=std::sin(X*.013f+Y*.021f+2.6f*std::sin(Y*.017f+X*.006f)+1.1f*std::sin(X*.05f));const float veio=std::max(0.f,1-std::abs(z)*26)*std::max(0.f,std::sin(X*.007f-Y*.011f+1.f));
+     l=(linha*3+ruido*9)+0*corrida;const auto q=[&](float a,float e){return juce::uint8(juce::jlimit(0.f,255.f,a+l+veio*e));};d.setPixelColour(x,y,Colour(q(b.getRed(),58),q(b.getGreen(),26),q(b.getBlue(),84)));continue;}
+    const auto q=[&](int a){return juce::uint8(juce::jlimit(0.f,255.f,a+l));};d.setPixelColour(x,y,Colour(q(b.getRed()),q(b.getGreen()),q(b.getBlue())));}}}
+ Graphics g(im);g.addTransform(juce::AffineTransform::scale(escala));const float W=float(w),H=float(h),c=float(cabeca);
+ if(cabeca>0){g.setColour(juce::Colours::white.withAlpha(.10f));g.fillRect(0.f,0.f,W,1.f);
+  g.setGradientFill(ColourGradient(Colour(0xff050406),0,c-3,m.brilho.withAlpha(.55f),0,c+1,false));g.fillRect(0.f,c-3,W,4.f);}
+ const juce::Rectangle<float> r(1.5f,c+2.f,W-3,H-c-3.5f);
+ g.setColour(juce::Colours::black.withAlpha(.6f));g.drawRoundedRectangle(r,6,2.f);g.setColour(juce::Colours::white.withAlpha(.20f));g.drawRoundedRectangle(r.reduced(1.4f),5,1.f);
+ for(float x:{11.f,W-11})for(float y:{c+12,H-11})analog::parafuso(g,x,y,5.f);
+ return im;}
+inline void backdrop(Graphics& g,Colour accent,float w,float h,int cabeca=58){
+ (void)accent;const float escala=std::max(1.f,g.getInternalContext().getPhysicalPixelScaleFactor());
+ g.drawImage(chassi(int(w),int(h),cabeca,escala),{0.f,0.f,w,h});
 }
 // Superficie. tone: 0 visor (vidro fume preto com sombra interna), 1 painel do chassi, 2 relevo.
 inline void card(Graphics& g,juce::Rectangle<float> r,float rad=8,int tone=1,Colour tint=Colour()){
  auditoria::superficie(g,r);
  if(tone==0){
+  if(r.getWidth()>=150&&r.getHeight()>=90){analog::moldura(g,r.reduced(5),rad);return;}
   g.setColour(tema::vazio);g.fillRoundedRectangle(r,rad);
   if(!tint.isTransparent()){g.setColour(tint.withAlpha(.10f));g.fillRoundedRectangle(r,rad);}
   // sombra interna curta no alto (vidro rebaixado) e brilho fino na borda de baixo
@@ -137,25 +137,10 @@ inline void boxAuto(Graphics& g,juce::Rectangle<int> r,Colour c,float rad,std::i
 }
 // Texto sobre tecla acesa: sempre Perola (a face acesa e Ametista). Nunca texto branco sobre Violeta claro.
 inline Colour onLit(Colour){return tema::texto;}
-// Knob fisico. a em 0..1; origin: de onde o arco parte (0 normal, .5 bipolar). Giro de 270 graus.
-// Base rebaixada, escala gravada fixa, arco violeta, aro de titanio escuro, face acetinada com sulcos
-// concentricos, reflexo parado no alto a esquerda e ponteiro lavanda: so o ponteiro e o arco se movem.
+// Knob dos paineis que passam trilho e corpo: desde a 2.1 o corpo da familia ocupa a area toda (o arco do valor saiu,
+// como nas telas de referencia), entao o knob fica cerca de um quarto maior no mesmo lugar.
 inline void knob(Graphics& g,float x,float y,float track,float body,float a,Colour accent,float origin=0,float width=4){
- // v13: trilho e arco do valor como antes (cor do canal), corpo de aluminio torneado da familia analogica em cache
- // por raio e escala fisica, e ponteiro LED violeta. So o arco e o ponteiro mudam de um quadro para outro.
- auditoria::controle(g,{x-track,y-track,2*track,2*track},true);
- using juce::PathStrokeType;constexpr float from=-2.35619449f,span=4.71238898f;a=juce::jlimit(0.f,1.f,a);
- auto arc=[&](float r,float a0,float a1,Colour c,float w){if(std::abs(a1-a0)<1e-4f)return;Path t;t.addCentredArc(x,y,r,r,0,from+span*std::min(a0,a1),from+span*std::max(a0,a1),true);g.setColour(c);g.strokePath(t,PathStrokeType(w,PathStrokeType::curved,PathStrokeType::rounded));};
- arc(track,0,1,tema::vazio,width+3);arc(track,0,1,Colour(0xff2e2840),width);
- const Colour arco=accent==tema::foco?tema::ativo:accent;
- if(!economico())arc(track,origin,a,arco.withAlpha(.18f),width+4);
- arc(track,origin,a,arco,width);
- const float r=std::min(body+2.f,track-width*.5f-1.f),escala=std::max(1.f,g.getInternalContext().getPhysicalPixelScaleFactor());
- const auto im=analog::detalhe::corpo(r,escala);const float lado=im.getWidth()/escala;
- g.drawImage(im,{x-lado*.5f,y-lado*.5f,lado,lado});
- const float ang=from+span*a;const juce::Point<float> c(x,y);auto at=[&](float k){return c.getPointOnCircumference(k*r,ang);};
- g.setColour(Colour(0xff190f20));g.drawLine({at(.30f),at(.77f)},std::max(3.f,r*.124f));
- g.setColour(analog::cor::led);g.drawLine({at(.36f),at(.75f)},std::max(1.6f,r*.066f));
+ (void)body;(void)origin;(void)width;(void)accent;analog::knob(g,x,y,track+2,a);
 }
 // Medidor vertical em segmentos: violeta na regiao normal, ambar e coral no topo. level em 0..1.
 inline void meter(Graphics& g,juce::Rectangle<float> r,float level,Colour low,Colour high,float hold=-1){

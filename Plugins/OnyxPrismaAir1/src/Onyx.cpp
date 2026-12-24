@@ -1,27 +1,30 @@
-﻿// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 #include "ritmo.h"
-// Prisma Air: Mid Air e High Air, Link e Trim. Motor em Engine.h (abordagem dinamica, escolhida em Tests/ferramentas/comparar_air.cpp).
+// Prisma Air: Mid Air e High Air, Link e Output (Trim no codigo). Motor em Engine.h (abordagem dinamica, escolhida em Tests/ferramentas/comparar_air.cpp).
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Engine.h"
 #define prism prismLogo
 #include "brand.h"
 #undef prism
 #include "painel.h"
+#include "desvio.h"
 #include "texto.h"
 #include "State.h"
-#include "AirPlate.h"
 using namespace juce;
 using namespace air;
 using R=Rectangle<int>;
 constexpr int W=960,H=430;
 String fmt(int i,float f){
  if(i==Link)return f>0?"On":"Off";
- return (f>0&&i!=Trim?"+":f>0?"+":"")+String(f,1)+" dB";
+ if(i==Voicing)return f>.5f?"2.2":"Legacy";
+ return (f>0?"+":"")+String(f,1)+" dB";
 }
+// Na lei 2.2 os dois botoes sao quantidade, de 0 a 100%: o ganho depende do nivel do som.
+String mostra(int i,float f,bool nova){return nova&&(i==MidAir||i==HighAir)?String(int(std::lround(f/spec[i].hi*100)))+"%":fmt(i,f);}
 struct OxProcessor:AudioProcessor{
- Engine engine;AudioParameterFloat* par[Count];std::atomic<float> peak[2]{{0},{0}};
+ Engine engine;AudioParameterFloat* par[Count]={};std::atomic<float> peak[2]{{0},{0}};int larguraJanela=0;
  OxProcessor():AudioProcessor(BusesProperties().withInput("In",AudioChannelSet::stereo(),true).withOutput("Out",AudioChannelSet::stereo(),true)){
-  for(int i=0;i<Count;i++){auto s=spec[i];auto show=[i](float f,int){return fmt(i,f);};
+  for(int i=0;i<Count;i++){auto s=spec[i];auto show=[i,this](float f,int){return mostra(i,f,!par[Voicing]||par[Voicing]->get()>.5f);};
    addParameter(par[i]=new AudioParameterFloat(ParameterID("onyx"+String(i),1),s.name,NormalisableRange<float>(s.lo,s.hi,s.step),s.def,AudioParameterFloatAttributes().withStringFromValueFunction(show).withValueFromStringFunction(prisma::textoParaValor(s.lo,s.hi,s.step,show))));}}
  const String getName()const override{return JucePlugin_Name;}
  bool acceptsMidi()const override{return false;}bool producesMidi()const override{return false;}
@@ -29,17 +32,19 @@ struct OxProcessor:AudioProcessor{
  bool isBusesLayoutSupported(const BusesLayout& b)const override{auto c=b.getMainOutputChannelSet();return c==b.getMainInputChannelSet()&&(c==AudioChannelSet::mono()||c==AudioChannelSet::stereo());}
  int getNumPrograms()override{return 1;}int getCurrentProgram()override{return 0;}void setCurrentProgram(int)override{}
  const String getProgramName(int)override{return String::fromUTF8("Padrão");}void changeProgramName(int,const String&)override{}
- void prepareToPlay(double sr,int)override{engine.init(sr);}void releaseResources()override{}
+ prisma::Desvio desvio;
+ void prepareToPlay(double sr,int bloco)override{desvio.prepara(sr,bloco);engine.init(sr);}void releaseResources()override{}
  prisma::ui::Atividade atividade;
- void processBlock(AudioBuffer<float>& b,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,b);
+ void processBlockBypassed(AudioBuffer<float>& b,MidiBuffer& m)override{desvio.desligado(b,getLatencySamples(),[&]{processBlock(b,m);});}
+ void processBlock(AudioBuffer<float>& b,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,b);prisma::Desvio::Passagem passa_(desvio,b,getLatencySamples());
   ScopedNoDenormals guard;float v[Count];for(int i=0;i<Count;i++)v[i]=par[i]->get();
   const int nc=b.getNumChannels();if(!nc)return;
   engine.process(b.getWritePointer(0),nc>1?b.getWritePointer(1):nullptr,b.getNumSamples(),v);
   for(int c=0;c<std::min(nc,2);c++){const float m=b.getMagnitude(c,0,b.getNumSamples());if(m>peak[c].load(std::memory_order_relaxed))peak[c].store(m,std::memory_order_relaxed);}
   if(nc==1&&b.getMagnitude(0,0,b.getNumSamples())>peak[1].load())peak[1].store(peak[0].load());
  }
- void getStateInformation(MemoryBlock& b)override{onyxstate::save(b,JucePlugin_PluginCode,par,BaseCount,Count);}
- void setStateInformation(const void* d,int n)override{onyxstate::load(d,n,JucePlugin_PluginCode,par,BaseCount,Count);}
+ void getStateInformation(MemoryBlock& b)override{onyxstate::save(b,JucePlugin_PluginCode,par,BaseCount,Count,legacy);}
+ void setStateInformation(const void* d,int n)override{onyxstate::load(d,n,JucePlugin_PluginCode,par,BaseCount,Count,legacy);}
  bool hasEditor()const override{return true;}AudioProcessorEditor* createEditor()override;
 };
 struct Panel:AudioProcessorEditor,private Timer{
@@ -60,20 +65,21 @@ struct Panel:AudioProcessorEditor,private Timer{
  void change(int i,float x){
   if((i==MidAir||i==HighAir)&&val(Link)>0){const int j=i==MidAir?HighAir:MidAir;float d=x-val(i);d=jlimit(std::max(spec[i].lo-val(i),spec[j].lo-val(j)),std::min(spec[i].hi-val(i),spec[j].hi-val(j)),d);put(j,val(j)+d);x=val(i)+d;}
   put(i,x);}
- void finish(bool accept){int i=edit;if(i<0)return;edit=-1;auto s=field.getText().replaceCharacter(',','.');field.setVisible(false);if(accept&&s.containsAnyOf("0123456789"))change(i,s.getFloatValue());}
- void number(int i,R r){edit=i;field.setBounds(r);field.setText(String(val(i),1));field.setVisible(true);field.grabKeyboardFocus();field.selectAll();}
+ void finish(bool accept){int i=edit;if(i<0)return;edit=-1;auto s=field.getText().replaceCharacter(',','.');field.setVisible(false);const float k=porcento(i)?spec[i].hi*.01f:1.f;if(accept&&s.containsAnyOf("0123456789"))change(i,s.getFloatValue()*k);}
+ bool porcento(int i)const{return i<=HighAir&&val(Voicing)>.5f;}
+ void number(int i,R r){edit=i;field.setBounds(r);field.setText(porcento(i)?String(int(std::lround(val(i)/spec[i].hi*100))):String(val(i),1));field.setVisible(true);field.grabKeyboardFocus();field.selectAll();}
  // Geometria
- R knobBox(int i)const{return i==MidAir?R(53,106,258,258):i==HighAir?R(521,106,258,258):R(800,161,140,140);}
- R valueBox(int i)const{return i==Trim?R(814,311,112,36):R(knobBox(i).getCentreX()-70,364,140,36);}
- R linkBox()const{return {341,364,180,36};}
- R meterBox()const{return {346,81,170,271};}
+ R knobBox(int i)const{return i==MidAir?R(47,108,236,236):i==HighAir?R(549,108,236,236):R(812,166,120,120);}
+ R valueBox(int i)const{return i==Trim?R(812,306,120,36):R(knobBox(i).getCentreX()-70,360,140,36);}
+ R linkBox()const{return {344,360,180,36};}
+ R meterBox()const{return {349,81,170,271};}
  R presetBox()const{return {562,9,232,38};}
  R abBox(int k)const{return {818+55*k,9,44,38};}
  struct Entry{int group;const char* name;const char* note;float mid,high,trim;};
  static const std::vector<Entry>& entries(){static const std::vector<Entry> l={
-  {0,"Voz principal","brilho de presença, Link ligado",3.f,4.5f,-.5f},{0,"Ad-libs","mais ar no topo, para ficar atrás",1.5f,6.f,-1.f},
-  {0,"Voz escura","abre um microfone abafado",5.f,6.f,-1.f},{1,"Backings","só o topo, sem disputar a principal",0.f,4.f,0.f},
-  {1,"Violão e pratos","presença leve",2.f,2.5f,0.f},{2,"Ar no master","toque sutil",.8f,1.5f,-.3f}};return l;}
+  {0,"Voz principal","brilho de presença, Link ligado",2.2f,2.4f,-1.f},{0,"Ad-libs","mais ar no topo, para ficar atrás",1.f,3.6f,-1.5f},
+  {0,"Voz escura","abre um microfone abafado",4.2f,3.6f,-1.5f},{1,"Backings","só o topo, sem disputar a principal",0.f,2.4f,-1.f},
+  {1,"Violão e pratos","presença leve",1.4f,1.4f,-1.f},{2,"Ar no master","toque sutil",.5f,.6f,-.6f}};return l;}
  void presetMenu(){
   PopupMenu m;m.addSectionHeader(String::fromUTF8("Presets  ·  ponto de partida"));const auto& l=entries();
   for(int gi=0;gi<3;gi++){PopupMenu sub;for(size_t k=0;k<l.size();k++)if(l[k].group==gi)sub.addItem(int(k)+1,String::fromUTF8(l[k].name)+String::fromUTF8("  —  ")+String::fromUTF8(l[k].note),true,presets.current==String::fromUTF8(l[k].name));m.addSubMenu(String::fromUTF8(prisma::ui::groups[gi]),sub);}
@@ -87,10 +93,11 @@ struct Panel:AudioProcessorEditor,private Timer{
  String explain(int id)const{
   auto u=[](const char*t){return String::fromUTF8(t);};
   switch(id){
-   case MidAir:return u("Mid Air\nPresença em torno de 5 kHz. Recua sozinho quando a sibilância já chega forte.");
-   case HighAir:return u("High Air\nAr acima de 11 kHz. Recua sozinho em S, CH e pratos fortes.");
+   case MidAir:return u("Mid Air\nPresença a partir de 3 kHz. Levanta mais o que está baixo e quase não mexe no que já está forte.");
+   case HighAir:return u("High Air\nAr a partir de 9 kHz. Levanta mais o que está baixo; S, CH e pratos fortes recuam sozinhos.");
    case Link:return u("Link\nMid Air e High Air andam juntos pela mesma diferença.");
-   case Trim:return u("Trim\nNível de saída. Use para comparar com o mesmo volume.");
+   case Voicing:return u("Voicing\n2.2 abre o que está baixo e segura o que já é forte. Legacy é a lei dos projetos salvos antes da 2.2.");
+   case Trim:return u("Output\nNível de saída, em dB. Use para comparar com o mesmo volume.");
   }return {};}
  String hintAt(Point<int> q)const{
   auto u=[](const char*t){return String::fromUTF8(t);};
@@ -104,74 +111,48 @@ struct Panel:AudioProcessorEditor,private Timer{
  void mouseExit(const MouseEvent&)override{hint.clear();}
  void paint(Graphics& g)override{
   auto cronometro_=ritmo.mede();
-  using namespace airplate;
-  const auto print=c(0x211c24),light=c(0xfff8ff),violet=c(0xf3b6ff);
-  static const Plate plate;
-  if(g.getInternalContext().getPhysicalPixelScaleFactor()<=1.f) g.drawImageAt(plate.normal,0,0);
-  else g.drawImage(plate.image,Rect(0,0,960,430));
+  namespace A=prisma::analog;using Rect=Rectangle<float>;
+  const Colour print(0xff211c24),light(0xfffff8ff),violet(0xfff3b6ff);
+  canvas(g,mint,W,H);
+  // vincos entre as tres secoes, livres das escalas dos knobs
+  for(float x:{326.f,541.f,789.f}){g.setColour(Colour(0xff8b8189));g.fillRect(x,86.f,1.f,308.f);g.setColour(Colour(0xfffffafd));g.fillRect(x+1,86.f,1.f,308.f);}
   auto label=[&](String text,R r,float size,Colour col,float spacing=0.f){
    g.setFont(Font(size,Font::bold).withExtraKerningFactor(spacing));
    g.setColour(col);prisma::ui::texto(g,text,r,Justification::centred,col);
   };
-  auto key=[&](R r,bool on){
-   prisma::auditoria::controle(g,r.toFloat(),false,on);
-   recess(g,r.toFloat(),on);
-  };
-  prismLogo(g,mint,55,10,280,"PRISMA    AIR");
-  key(presetBox(),false);
-  label(presets.current.isEmpty()?String("PRESETS"):presets.current,presetBox().withTrimmedRight(20),16,light);
+  prismLogo(g,mint,21,10,280,"PRISMA    AIR");
+  A::chip(g,presetBox().toFloat(),false);
+  label(presets.current.isEmpty()?String("PRESETS"):presets.current,presetBox().withTrimmedRight(20),15,light);
   Path triangle;triangle.addTriangle(767,25,779,25,773,31);g.fillPath(triangle);
-  for(int k=0;k<2;k++){
-   key(abBox(k),ab.onB==(k==1));label(k?"B":"A",abBox(k),18,light);
-  }
+  for(int k=0;k<2;k++){A::chip(g,abBox(k).toFloat(),ab.onB==(k==1));label(k?"B":"A",abBox(k),15,light);}
   prisma::auditoria::superficie(g,Rect(3,61,954,366));
   for(int i:{MidAir,HighAir,Trim}){
-   bool trim=i==Trim;
-   auto centre=knobBox(i).getCentre().toFloat();
-   float radius=trim?50.f:99.f;
-   label(trim?"TRIM":i==MidAir?"MID AIR":"HIGH AIR",
-         {int(centre.x)-75,trim?130:76,150,28},trim?20.f:24.f,print,.09f);
-   prisma::auditoria::controle(g,Rect(radius*2,radius*2).withCentre(centre),true);
-   pointer(g,centre.x,centre.y,radius,fx.par[i]->convertTo0to1(val(i)));
-   auto r=valueBox(i);
-   prisma::auditoria::superficie(g,r.toFloat());
-   recess(g,r.toFloat());
-   for(int x:{r.getX()+10,r.getRight()-10})screw(g,float(x),float(r.getCentreY()),4);
-   label(fmt(i,val(i)),r.reduced(15,0),trim?17.f:20.f,violet);
+   const bool saida=i==Trim;const auto centre=knobBox(i).getCentre().toFloat();
+   label(saida?"OUTPUT":i==MidAir?"MID AIR":"HIGH AIR",{int(centre.x)-75,saida?134:76,150,28},saida?18.f:23.f,print,.09f);
+   A::knob(g,centre.x,centre.y,knobBox(i).getWidth()*.5f,fx.par[i]->convertTo0to1(val(i)));
+   A::campo(g,valueBox(i).toFloat());label(mostra(i,val(i),val(Voicing)>.5f),valueBox(i).reduced(17,0),saida?16.f:20.f,violet);
   }
   for(int channel=0;channel<2;++channel){
-   int x=386+90*channel;
-   hold[channel].update(lv[channel]);
-   label(channel?"R":"L",{x-20,82,40,26},20,print);
-   Rect bar(float(x-12),121,24,192);
-   recess(g,bar.expanded(7,6));
+   const int x=389+90*channel;hold[channel].update(lv[channel]);
+   label(channel?"R":"L",{x-20,80,40,26},19,print);
+   const Rect bar(float(x-12),121,24,192);A::rebaixo(g,bar.expanded(7,6),6);
    const float db=prisma::auditoria::medidor(bar,lv[channel],false);
    auto y=[&](float level){return bar.getBottom()-4*jlimit(0.f,48.f,level+48);};
    for(int j=0;j<24;j++){
-    Rect cell(bar.getX(),bar.getY()+8*j,24,6);
-    ramp(g,cell,0x29242e,0x42394a,1);
+    const Rect cell(bar.getX(),bar.getY()+8*j,24,6);g.setColour(Colour(0xff342c3b));g.fillRoundedRectangle(cell,1);
     if(cell.getBottom()>y(db)){
-     Graphics::ScopedSaveState clip(g);
-     g.reduceClipRegion(cell.withTop(jmax(cell.getY(),y(db))).getSmallestIntegerContainer());
-     if(db>-.5f)ramp(g,cell,0xffadbc,0xff3961,1);
-     else ramp(g,cell,0xffaaff,0xc43aff,1);
+     Graphics::ScopedSaveState clip(g);g.reduceClipRegion(cell.withTop(jmax(cell.getY(),y(db))).getSmallestIntegerContainer());
+     const bool alto=db>-.5f;g.setGradientFill(ColourGradient(Colour(alto?0xffffadbc:0xffffaaff),0,cell.getY(),Colour(alto?0xffff3961:0xffc43aff),0,cell.getBottom(),false));g.fillRoundedRectangle(cell,1);
     }
    }
    if(hold[channel].v>-48){g.setColour(light);g.fillRect(bar.getX(),y(hold[channel].v)-1,24.f,2.f);}
-   label(prisma::ui::dbText(lv[channel]),{x-32,321,64,22},15,print);
+   label(prisma::ui::dbText(lv[channel]),{x-32,322,64,22},15,print);
   }
-  for(int d:{0,-6,-12,-18,-24,-36,-48})
-   label(String(d),{411,111-d*4,40,20},15,print);
-  label("dB",{415,321,32,22},14,print);
-  const bool on=val(Link)>0;
-  key(linkBox(),false);
-  g.setColour(c(on?0xf49aff:0x504551));g.fillEllipse(357,376,12,12);
-  label("LINK",{375,367,67,30},17,light,.06f);
-  ramp(g,{448,369,66,26},0x080709,0x514852,4);
-  ramp(g,{on?470.f:450.f,371,42,22},0xf4ece8,0x756d70,4);
-  g.setColour(c(0x514952));
-  for(int i=0;i<3;i++)g.fillRect((on?486:466)+5*i,376,1,12);
-  label(String::fromUTF8("Arraste para ajustar     /     Clique no valor para digitar     /     Duplo clique restaura"),{80,404,800,19},13,print);
+  for(int d:{0,-6,-12,-18,-24,-36,-48})label(String(d),{414,111-d*4,40,20},15,print);
+  label("dB",{418,322,32,22},14,print);
+  A::chip(g,linkBox().toFloat(),false);label("LINK",{352,363,76,30},16,light,.06f);
+  A::chave(g,{448.f,365.f,66.f,26.f},val(Link)>0);
+  label(String::fromUTF8("Arraste para ajustar     /     Clique no valor para digitar     /     Duplo clique restaura"),{80,401,800,19},13,print);
   prisma::ui::drawHint(g,hint,getLocalBounds(),mint);
  }
  int at(Point<int> q)const{for(int i:{MidAir,HighAir,Trim})if(knobBox(i).contains(q))return i;return -1;}
@@ -191,5 +172,5 @@ struct Panel:AudioProcessorEditor,private Timer{
  void mouseUp(const MouseEvent&)override{drag=-1;}
  void mouseWheelMove(const MouseEvent& e,const MouseWheelDetails& w)override{const int id=at(e.getPosition());if(id>=0&&w.deltaY!=0)change(id,val(id)+(w.deltaY>0?1:-1)*spec[id].step*(e.mods.isShiftDown()?1:5));}
 };
-AudioProcessorEditor* OxProcessor::createEditor(){return new Panel(*this);}
+AudioProcessorEditor* OxProcessor::createEditor(){return new prisma::ui::Janela(*this,new Panel(*this),larguraJanela);}
 AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new OxProcessor();}

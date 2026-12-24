@@ -1,4 +1,4 @@
-"""Compila os oito plugins Prisma (VST3, Windows 64 bits) com clang/llvm-mingw.
+"""Compila os onze plugins Prisma (VST3, Windows 64 bits) com clang/llvm-mingw.
 
 uso: python build.py [--only eq,comp] [--jobs 8] [--work PASTA]
 O compilador vem de PRISMA_CXX ou do PATH (x86_64-w64-mingw32-clang++ ou clang++).
@@ -13,7 +13,7 @@ JUCE = ROOT / "ThirdParty" / "JUCE-7.0.12"
 SRC = ROOT / "Plugins"
 PLUGINS = ["OnyxPrismaSaturationTape1", "OnyxPrismaEQ14", "OnyxPrismaComp14", "OnyxPrismaLimit1",
            "OnyxPrismaClip1", "OnyxPrismaReverb1", "OnyxPrismaDelay1", "OnyxInton1",
-           "OnyxPrismaDeEsser1", "OnyxPrismaAir1"]
+           "OnyxPrismaDeEsser1", "OnyxPrismaAir1", "OnyxPrismaTape1"]
 MODULES = ["gui_basics", "graphics", "audio_processors", "gui_extra", "core", "audio_basics",
            "data_structures", "events"]
 LIBS = ("winmm wininet ole32 oleaut32 uuid gdi32 comdlg32 comctl32 shlwapi version imm32 dwmapi ws2_32 "
@@ -101,6 +101,9 @@ def main():
     src = work / "src"
     shutil.copytree(JUCE, src / "JUCE-7.0.12", dirs_exist_ok=True)
     for p in [*PLUGINS, "Shared"]:
+        if (src / p).is_dir():  # arquivo que saiu do repositorio nao pode sobrar da compilacao anterior
+            for velho in [f for f in (src / p).rglob("*") if f.is_file() and not (SRC / p / f.relative_to(src / p)).exists()]:
+                velho.unlink()
         shutil.copytree(SRC / p, src / p, dirs_exist_ok=True)
     m = src / "JUCE-7.0.12" / "modules"
     patch(m)

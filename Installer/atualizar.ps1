@@ -26,9 +26,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $produtos = [ordered]@{
     'OnyxInton1.vst3' = 'Prisma Autotune'; 'OnyxPrismaComp14.vst3' = 'Prisma Comp'; 'OnyxPrismaEQ14.vst3' = 'Prisma EQ'; 'OnyxPrismaDelay1.vst3' = 'Prisma Delay'
-    'OnyxPrismaLimit1.vst3' = 'Prisma Limit'; 'OnyxPrismaClip1.vst3' = 'Prisma Clip'; 'OnyxPrismaReverb1.vst3' = 'Prisma Reverb'; 'OnyxPrismaSaturationTape1.vst3' = 'Prisma Saturation / Tape'
+    'OnyxPrismaLimit1.vst3' = 'Prisma Limit'; 'OnyxPrismaClip1.vst3' = 'Prisma Clip'; 'OnyxPrismaReverb1.vst3' = 'Prisma Reverb'; 'OnyxPrismaSaturationTape1.vst3' = 'Prisma Saturation'
     'OnyxPrismaAir1.vst3' = 'Prisma Air'
     'OnyxPrismaDeEsser1.vst3' = 'Prisma De-Esser'
+    'OnyxPrismaTape1.vst3' = 'Prisma Tape'
 }
 function Get-Sha($f) { (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }
 function Test-Link($p) { (Test-Path -LiteralPath $p) -and ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) }

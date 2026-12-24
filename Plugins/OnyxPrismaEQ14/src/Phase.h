@@ -148,7 +148,7 @@ struct Linear {
   bool changed=!valid;
   for(int i=0;i<N;i++){
    auto& s=st[i];auto p=s.p;
-   double now[]={double(s.ready&&p[On]),p[Chan],p[Shape],s.fine?.5*s.w0:s.g,p[Q],p[Gain],s.wall?4.:p[Slope],p[Parallel],s.focused?s.cur[0]:0,s.focused?s.cur[1]:0,double(s.fine)};
+   double now[]={double(s.ready&&p[On]),p[Chan],p[Shape],s.fine?.5*s.w0:s.g,!s.wall&&(p[Shape]==3||p[Shape]==4)&&p[Slope]>0?s.agudo:p[Q],p[Gain],s.wall?4.:p[Slope],p[Parallel],s.focused?s.cur[0]:0,s.focused?s.cur[1]:0,double(s.fine)+2*s.nova};
    for(int j=0;j<11;j++)if(now[j]!=last[i][j]){last[i][j]=now[j];changed=true;}
   }
   return changed;
@@ -160,9 +160,9 @@ struct Linear {
  ONYX_AVX2 void bandWide(const double*p){bandBody(p);}
  ONYX_BODY void bandBody(const double*p){
   int ch=p[1],type=p[2],depth=type==3||type==4?std::min(4,int(p[6])+1):1;const bool wall=p[6]>3;
-  double g=p[3],q=p[4],A=amp(p[5]*.5),blend=p[7]*.01,dq=focusedQ(q);
+  double g=p[3],q=p[4],A=amp(p[5]*.5),blend=p[7]*.01;const bool nova=p[10]>=2;const double dq=nova?q:focusedQ(q);const int forma=nova?type:0;
   double dyn[]={amp(.5*p[8]),amp(.5*p[9])};
-  double invQ2[4];for(int j=0;j<depth;j++){double r=depth==1?1/q:2*cos((2*j+1)*pi/(4*depth));invQ2[j]=r*r;}
+  double invQ2[4];for(int j=0;j<depth;j++){double r=depth==1?1/q:2*cos((2*j+1)*pi/(4*depth))/(nova&&j==depth-1?q:1);invQ2[j]=r*r;}
   // Plain loops, one operation each, so the compiler can vectorise them.
   constexpr int K=L/2+1;const double ig=1/(g*g),A2=A*A,iA2=1/A2;double*__restrict m=mag;
   auto each=[&](double scale,auto f)__attribute__((always_inline)){for(int k=0;k<K;k++){double w=freq2[k]*scale;m[k]=f(w,(1-w)*(1-w),w*invQ2[0]);}};
@@ -186,6 +186,7 @@ struct Linear {
   auto gain=[&](int c,double*__restrict y)__attribute__((always_inline)){
    const double z2=dyn[c]*dyn[c],iz2=1/z2,d2=dq*dq;
    if(z2==1)for(int k=0;k<K;k++)y[k]=m[k];
+   else if(forma==1||forma==2){const double s=forma==1?ig*dyn[c]:ig/dyn[c],i2=1/d2;for(int k=0;k<K;k++){const double x=freq2[k]*s,b=x*i2,o=forma==1?z2-x:1-x*z2;y[k]=m[k]*(o*o+b*z2)/((1-x)*(1-x)+b);}}
    else for(int k=0;k<K;k++){double x=freq2[k]*ig,t=(1-x)*(1-x)*d2;y[k]=m[k]*(t+x*z2)/(t+x*iz2);}
    root(y,K);for(int k=0;k<K;k++)y[k]=1+blend*(y[k]-1);
   };
@@ -205,7 +206,7 @@ struct Linear {
   if(k<N){
    if(k==0)cross=false;
    if(k==0)for(int i=0;i<=L/2;i++){kernel[0][i]=kernel[3][i]=1;kernel[1][i]=kernel[2][i]=0;}
-   if(last[k][0]){freq2=last[k][10]?flat:bent;band(last[k]);}return;}
+   if(last[k][0]){freq2=int(last[k][10])&1?flat:bent;band(last[k]);}return;}
   k-=N;
   if(k<4){ // kernels are l<-l, l<-r, r<-l, r<-r
    pack(k);

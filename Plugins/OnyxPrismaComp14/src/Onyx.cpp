@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ritmo.h"
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "desvio.h"
 #include "Engine.h"
 using namespace juce;
 using namespace prism;
@@ -45,7 +46,7 @@ struct Rack:AudioProcessor,private AsyncUpdater{
    // FET: 0,8 ms de fabrica (era 0,25). Com 6 dB de reducao media o ataque do bumbo passa de -2,4 a 0,0 dB; so instancia nova.
    f(Atk,"Attack",fet?.02:.1,fet?.8:200,fet?.8:opt?10:15,fet?.001:.1," ms",fet?.2:12);
    f(Rel,"Release",fet?50:5,fet?1100:3000,opt?60:125,1," ms",180);
-   f(Knee,"Knee",0,30,opt?12:fet?2:6,.1," dB");
+   f(Knee,"Knee",0,30,opt?12:fet?2:24,.1," dB");
    f(prism::Range,"Range",IS_EQ?-24:0,IS_EQ?24:60,IS_EQ?0:60,.1," dB");
    f(Hold,"Hold",0,500,0,1," ms");
    menu(Source,"Source","Internal|External");if(IS_EQ)menu(Free,"SC filter","Band|Free");
@@ -83,6 +84,7 @@ struct Rack:AudioProcessor,private AsyncUpdater{
   }
   base=Ext;prefix="";f(0,"Output extra",0,12,0,.1," dB");
   const char* who[]={"FET 76","Opto 2A","Clean","SC 1","SC 2"};for(int i=0;i<5;i++)menu(1+i,Str(who[i])+" Sync 1/128","Off|On");
+  menu(6,"Voicing","Legacy|2.2",1);
   return l;
  }
  Rack():AudioProcessor(BusesProperties().withInput("Main",AudioChannelSet::stereo(),true).withInput("Sidechain",AudioChannelSet::stereo(),true).withOutput("Output",AudioChannelSet::stereo(),true)),state(*this,nullptr,"PrismaState",layout()){
@@ -91,13 +93,15 @@ struct Rack:AudioProcessor,private AsyncUpdater{
  float val(int i)const{return raw[i]?raw[i]->load():0;}
  // 1/64 com o dobro da velocidade: 1/128. Nos outros tempos o parametro nao age.
  static bool fine(const float*v,int base){return !IS_EQ&&v[base+prism::Grid]>=11&&v[fineOf(base)]>0;}
- void prepareToPlay(double sr,int)override{for(int c=0;c<2;c++)top[c]=held[c]=0;for(auto&d:ducks)d=Duck{};frame=0;clockPos=0;fs=sr;fresh=true;model=-1;cross=1;seed=false;memo[0]=memo[1]=0;write=0;delay.assign(int(sr*.011)+4,Pair{});latency=samples(sr);setLatencySamples(latency.load());for(auto&s:st)s=Stage{};}
+ prisma::Desvio desvio;
+ void prepareToPlay(double sr,int bloco)override{desvio.prepara(sr,bloco);for(int c=0;c<2;c++)top[c]=held[c]=0;for(auto&d:ducks)d=Duck{};frame=0;clockPos=0;fs=sr;fresh=true;model=-1;cross=1;seed=false;memo[0]=memo[1]=0;write=0;delay.assign(int(sr*.011)+4,Pair{});latency=samples(sr);setLatencySamples(latency.load());for(auto&s:st)s=Stage{};}
  void releaseResources()override{}
  bool isBusesLayoutSupported(const BusesLayout& b)const override{
   auto x=b.getMainInputChannelSet();return (x==AudioChannelSet::stereo()||x==AudioChannelSet::mono())&&x==b.getMainOutputChannelSet()&&b.getChannelSet(true,1).size()<=2;
  }
  prisma::ui::Atividade atividade;
- void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,buf);
+ void processBlockBypassed(AudioBuffer<float>& b,MidiBuffer& m)override{desvio.desligado(b,getLatencySamples(),[&]{processBlock(b,m);});}
+ void processBlock(AudioBuffer<float>& buf,MidiBuffer&)override{prisma::ui::Atividade::Escuta escuta_(atividade,buf);prisma::Desvio::Passagem passa_(desvio,buf,getLatencySamples());
   ScopedNoDenormals lock;
   auto main=getBusBuffer(buf,true,0),sc=getBusBuffer(buf,true,1);int nc=sc.getNumChannels();wired=nc>0;
   // pico da entrada principal, antes do processamento: so para o medidor IN do painel
@@ -115,17 +119,17 @@ struct Rack:AudioProcessor,private AsyncUpdater{
   for(int j=0;j<N;j++){
    int i=j;
    if((v[RouteSC]!=1&&(IS_EQ||i==model||(i==gone&&cross<1))&&(v[i*Count+On]||st[i].enabled>.0001))||solo==i){
-    st[i].setup(&v[i*Count],i,rate,tempo*(fine(v.data(),i*Count)?2:1));if(!IS_EQ&&seed&&i==model&&st[gone].ready)for(int j=0;j<2;j++){
+    st[i].nova=!IS_EQ&&v[Voicing]>.5f;st[i].setup(&v[i*Count],i,rate,tempo*(fine(v.data(),i*Count)?2:1));if(!IS_EQ&&seed&&i==model&&st[gone].ready)for(int j=0;j<2;j++){
      // O OPTO entrega .55*gr+.45*tail; os outros, gr. O modelo novo parte da reducao que o antigo entregava, nos dois termos.
      // A memoria lenta do OPTO vem da que foi acompanhada enquanto ele estava fora; gr completa a reducao entregue.
      Env x=st[gone].e[j];const double out=delivered(x,st[gone].p,gone);x.gr=out;
-     if(i==1&&!st[1].p[prism::Grid]){x.tail=memo[j];x.gr=std::max(0.,(out-.45*memo[j])/.55);}
+     if(i==1&&!st[1].p[prism::Grid]){x.tail=memo[j];x.nova=st[i].nova;x.gr=std::max(0.,(out-(1-optoRapido(x.nova))*memo[j])/optoRapido(x.nova));}
      if(gone==1)memo[j]=st[gone].e[j].tail;st[i].e[j]=x;}ids[cnt++]=i;
    }else {gr[i]=meter[i]=0;if(st[i].ready)st[i]=Stage{};}
   }
   seed=false;const double crossStep=1/(.02*rate);
   // Fora do OPTO, acompanha a memoria lenta que ele teria: duas contas por amostra, sem efeito no som.
-  const bool track=!IS_EQ&&model!=1;const double tUp=1-std::exp(-1000/(rate*95)),tDown=track?tailFall(&v[Count],rate,tempo):0;
+  const bool track=!IS_EQ&&model!=1;const double tUp=1-std::exp(-1000/(rate*(v[Voicing]>.5f?25:95))),tDown=track?tailFall(&v[Count],rate,tempo,v[Voicing]>.5f):0;
   double vol=amp(v[Output]+(IS_EQ?0:v[Ext])),wet=v[Wet]*.01,peak=0,side[2]{};
   if(fresh){mix=wet;volume=vol;fresh=false;}
   int ahead=samples(rate);
@@ -201,7 +205,10 @@ struct Rack:AudioProcessor,private AsyncUpdater{
  int getNumPrograms()override{return 1;}int getCurrentProgram()override{return 0;}void setCurrentProgram(int)override{}
  const String getProgramName(int)override{return String(CharPointer_UTF8("Padr\xc3\xa3o"));}void changeProgramName(int,const String&)override{}
  void getStateInformation(MemoryBlock&m)override{auto xml=state.copyState().createXml();copyXmlToBinary(*xml,m);}
- void setStateInformation(const void*d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(state.state.getType()))state.replaceState(ValueTree::fromXml(*xml));}
+ void setStateInformation(const void*d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(state.state.getType())){
+  // Projeto de antes da 2.2 nao traz Voicing: fica com o som dele.
+  const Str id="ox"+Str(int(Voicing));bool tem=false;for(auto* f:xml->getChildIterator())tem=tem||f->getStringAttribute("id")==id;
+  state.replaceState(ValueTree::fromXml(*xml));if(!tem)pars[Voicing]->setValueNotifyingHost(0);}}
  bool hasEditor()const override{return true;} AudioProcessorEditor* createEditor()override;
 };
 AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new Rack;}

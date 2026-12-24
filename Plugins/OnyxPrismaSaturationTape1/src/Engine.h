@@ -8,31 +8,36 @@
 #include <emmintrin.h>
 #include <vector>
 #include "Resample.h"
+#include "AirEngine.h"
 namespace ox{
 enum {Type,In,Mix,Out,Air,Bands,Split,First=Split+5};
 enum {Style,Drive,Dyn,Feed,Freq,Tilt,Blend,Level,Pan,On,Stride};
-enum {Inst=First+6*Stride,Master=Inst+6,Match=Master+10,Soft,Count};
+enum {Inst=First+6*Stride,Master=Inst+6,Match=Master+10,Soft,HighAir,Count};
 constexpr int BaseCount=Match; // parametros da 1.1.1, gravados por posicao
 enum {Speed,Push,Tape,Bias,Bass,Roll,Glue,Recovery,Kind,Harm};
-constexpr const char*modes[]={"Voz","Instrumentos","Master"};
+constexpr const char*modes[]={"Voice","Instruments","Master"};
 constexpr const char*speeds[]={"7.5 IPS","15 IPS","30 IPS"};
 constexpr const char*kinds[]={"Even","Odd","Blend"};
 constexpr const char*styles[]={"Subtle Tape","Clean Tape","Warm Tape","Old Tape","Subtle Tube","Clean Tube","Warm Tube","Broken Tube","Subtle Saturation","Gentle Saturation","Heavy Saturation"};
 struct Spec{const char* name;float lo,hi,def,step;};
 inline auto specs(){
  std::array<Spec,Count> a{};
- a[Type]={"Module",0,2,0,1};a[In]={"Input",-18,18,0,.1};a[Mix]={"Mix",0,100,100,1};a[Out]={"Output",-18,18,0,.1};a[Air]={"Air",0,100,0,1};a[Bands]={"Bands",1,6,3,1};
+ a[Type]={"Module",0,2,0,1};a[In]={"Input",-18,18,0,.1};a[Mix]={"Mix",0,100,100,1};a[Out]={"Output",-18,18,0,.1};a[Air]={"Air",0,100,0,1};a[Bands]={"Bands",1,6,1,1};
  float hz[]={190,5200,8500,12000,16000};
  for(int j=0;j<5;j++)a[Split+j]={"Split",30,19200,hz[j],1};
+ // Instancia nova abre com uma banda so (2.2), com a cor que era a do meio da voz: Warm Tube, Drive 8. Projeto salvo traz as bandas dele.
  for(int j=0;j<6;j++){
- Spec s[]={{"Style",0,10,j==0?2.f:j==1?6.f:8.f,1},{"Drive",0,30,j==1?8.f:4.f,.1},{"Dynamics",-100,100,0,1},{"Feedback",0,65,0,1},{"Freq",40,3000,330,1},{"Tone",-6,6,0,.1},{"Band mix",0,100,100.f,1},{"Volume da banda",-18,12,0,.1},{"Pan",-100,100,0,1},{"Active",0,1,1,1}};
+ Spec s[]={{"Style",0,10,j<2?6.f:8.f,1},{"Drive",0,30,j<2?8.f:4.f,.1},{"Dynamics",-100,100,0,1},{"Feedback",0,65,0,1},{"Freq",40,3000,330,1},{"Tone",-6,6,0,.1},{"Band mix",0,100,100.f,1},{"Band volume",-18,12,0,.1},{"Pan",-100,100,0,1},{"Active",0,1,1,1}};
  std::copy(s,s+Stride,a.begin()+First+j*Stride);}
  for(int i:{Inst,Master}){
  Spec s[]={{"Speed",0,2,1,1},{"Drive",0,22,i==Inst?7.f:4.f,.1},{"Tape",0,100,i==Inst?51.f:23.f,1},{"Bias",-100,100,0,1},{"Low lift",-4,4,i==Inst?.6f:0.f,.1},{"HF trim",-6,3,0,.1},{"Glue",0,100,18,1},{"Recovery",35,500,180,1},{"Color",0,2,2,1},{"Harmonics",0,100,18,1}};
  std::copy(s,s+(i==Inst?6:10),a.begin()+i);}
- a[Match]={"Volume igual",0,1,0,1};a[Soft]={"Drive suave",0,1,0,1};
+ a[Match]={"Gain match",0,1,0,1};a[Soft]={"Soft drive",0,1,0,1};
+ a[HighAir]={"High Air",0,1,1,1}; // 0: Air antigo, para projeto salvo antes da 1.5; 1: High Air do Prisma Air
  return a;}
 inline const auto spec=specs();
+// Projeto antigo nao traz o parametro: volta com o Air de antes.
+inline float antigo(int i){return i==HighAir?0.f:spec[i].def;}
 inline float dbgain(float d){return expf(.11512925465f*d);}
 // Drive suave: o comeco do controle satura ate 8 dB menos; no maximo nada muda. Desligado, soma zero.
 inline float ease(float d,float top,float soft){float u=1-d/top;return d-soft*8*u*u;}
@@ -93,6 +98,7 @@ struct Band{
  float filter(int s,float d,int c,float low){smooth[c]+=low*(d-smooth[c]);return s==3?smooth[c]:s==2?.5f*(d+smooth[c]):d;}
 };
 struct Engine{
+ air::Engine ar;
   std::atomic<float> scope[2048]{};std::atomic<int> cursor{0};std::atomic<float> sampleRate{48000};Bank bank;History input,down[4],align;Band lane[6];float sr=48000,airEnv=0;
  Params p{};float split[5][2]={},pre[2]={},post[2]={},dc[2]={},bass[2]={},treble[2]={},air[2]={},det=0,gr=1;
  float x1[2]={},y1[2]={},t1[2]={},half[2]={},matchGain=1;double dryPower=0,wetPower=0;
@@ -107,6 +113,7 @@ struct Engine{
  return ok;}
  int prevBands=0,prev=-1;std::atomic<int> solo{-1};std::atomic<float> peak{0},reduction{0},meters[6]{};
  void init(float fs){
+ ar.init(fs);
  sr=fs;outGain=-1;airEnv=0;sameFor=64;sampleRate=fs;matchGain=1;dryPower=wetPower=0;clearLine();for(auto&v:scope)v=0;cursor=0;bank.init();input=align={};for(auto&h:down)h={};for(auto& b:lane)b.reset(int(fs*.11f)+8);
  for(auto& a:split)a[0]=a[1]=0;for(int c=0;c<2;c++)pre[c]=post[c]=dc[c]=bass[c]=treble[c]=air[c]=0;
  prev=-1;det=0;gr=1;solo=-1;peak=0;reduction=0;for(auto&m:meters)m=0;}
@@ -121,7 +128,7 @@ struct Engine{
  std::copy(v,v+Count,p.begin());prev=mode;gr=1;det=0;}
  float attack=pole(8),rel=pole(160/v[Master+Recovery]);
  const bool equal=v[Match]>.5f;const float powerRate=1-expf(-2.5f/sr),matchRate=1-expf(-6.f/sr);
- const int color=int(v[Master+Kind]);
+ const int color=int(v[Master+Kind]);const float arv[air::Count]={0,v[Air]*.12f,0,0}; // Air 100% = 12 dB de High Air
  float speed[]={.74f,1,1.5f};float ips=speed[int(v[o+Speed])],safe=pole(1900*ips),round=pole(4200*ips);
  const bool twin=twinned(l,r,n,num,mode);const int sides=twin?1:2;auto mirror=[](float*a){a[1]=a[0];};
  for(int i=0;i<n;i++){
@@ -209,7 +216,8 @@ struct Engine{
  // Reduce extra brightness on strong high-frequency peaks, with stereo linking.
  Frame coloured=dry+res;
  float lift=0;
- if(!mode){
+ if(!mode&&v[HighAir]>.5f){float x=coloured.l,y=coloured.r;ar.process(&x,&y,1,arv);coloured={x,y};}
+ else if(!mode){
  air[0]+=airPole*(coloured.l-air[0]);air[1]+=airPole*(coloured.r-air[1]);
  float hfPeak=std::max(std::abs(coloured.l-air[0]),std::abs(coloured.r-air[1]));
  airEnv+=(hfPeak-airEnv)*(hfPeak>airEnv?airAttack:airRelease);
