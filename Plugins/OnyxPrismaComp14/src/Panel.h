@@ -46,7 +46,7 @@ struct Panel:AudioProcessorEditor,private Timer{
  using C=juce::Colour;
  int accent=mint; // v10.2: acento unico Violeta nos dois
  Values alternate{};bool isB=false,stored=false;
- C col(int c){return prisma::tema::troca(C(0xff000000u|c),{{0x63ebce,prisma::tema::cor::active},{0xffbd77,prisma::tema::cor::focus},{0x80a1df,prisma::tema::cor::muted},{0x94b3f2,prisma::tema::cor::focus},{0x2f4a78,0x3b3352},{0x236557,0x4a2d86},{0x91caff,prisma::tema::cor::active},{0xc93f43,0x9b2c43},{0x473324,0x2c2340},{0x33291f,0x261f36},{0x7eacd4,prisma::tema::cor::rim},{0x87b1d2,prisma::tema::cor::rim},{0xffd9a0,prisma::tema::cor::focus},{0xff6b6b,prisma::tema::cor::clip},{0xff5a5f,prisma::tema::cor::clip},{0xff8075,prisma::tema::cor::clip}});}
+ C col(int c){return prisma::tema::troca(C(0xff000000u|c),{{0xa8bde9,0xa8bde9},{0xe5a6ff,0xe5a6ff},{0x63ebce,prisma::tema::cor::active},{0xffbd77,prisma::tema::cor::focus},{0x80a1df,prisma::tema::cor::muted},{0x94b3f2,prisma::tema::cor::focus},{0x2f4a78,0x3b3352},{0x236557,0x4a2d86},{0x91caff,prisma::tema::cor::active},{0xc93f43,0x9b2c43},{0x473324,0x2c2340},{0x33291f,0x261f36},{0x7eacd4,prisma::tema::cor::rim},{0x87b1d2,prisma::tema::cor::rim},{0xffd9a0,prisma::tema::cor::focus},{0xff6b6b,prisma::tema::cor::clip},{0xff5a5f,prisma::tema::cor::clip},{0xff8075,prisma::tema::cor::clip}});}
  float spectrum[2][1024]{};int pos=0;
  Str message;int timeout=0;
  // v15: dicas, presets por finalidade e A/B.
@@ -388,7 +388,7 @@ struct Panel:AudioProcessorEditor,private Timer{
    auto abtn=[&](Box r,Str label,int id,bool lit=false){A::chip(g,r.toFloat(),lit);txt(r.reduced(6,0),label,lit?0xffffff:ink,14,true);hits.push_back({r,id});};
    auto afield=[&](Box r,Str label,int id){auto*p=rack.pars[id];if(!p)return;A::chip(g,r.toFloat(),false,false);
     txt(r.withHeight(19).translated(0,3),label,tinta,12,true);txt(r.withTrimmedTop(18),display(id),dynamic_cast<AudioParameterChoice*>(p)?led:ink,15,true);hits.push_back({r,id,r});};
-   auto aknob=[&](int x,int y,int r,int id,Str name,int tom=ink){auto*p=rack.pars[id];if(!p)return;
+   auto aknob=[&](int x,int y,int r,int id,Str name,int tom){auto*p=rack.pars[id];if(!p)return;
     float amount=p->getValue();if(id==b+Rel&&v(b+prism::Grid))amount=p->convertTo0to1(float(synced(b)));if(id==Output)amount=(outDb()+24)/48;
     A::knob(g,float(x),float(y),float(r),amount,true,drag==id);
     txt({x-74,y+r+3,148,20},display(id),tom,15,true);txt({x-74,y+r+22,148,20},name.toUpperCase(),tinta,14,true);hits.push_back({{x-r-8,y-r-6,2*r+16,2*r+48},id,{x-r-8,y+r+2,2*r+16,22}});};
@@ -429,10 +429,10 @@ struct Panel:AudioProcessorEditor,private Timer{
      float y=pass==2?ty(0)+7.2f*std::min(24.f,sample):ty(db(sample));
      if(!k)path.startNewSubPath(58,y);else path.lineTo(58+k*.87f,y);
     }
-    const int c=pass==0?lav:pass==1?menta:coral;
-    if(pass!=2){Path f=path;f.lineTo(997,ty(-72));f.lineTo(58,ty(-72));f.closeSubPath();g.setColour(col(c).withAlpha(.12f));g.fillPath(f);}
+    const int c=pass==0?0xa8bde9:pass==1?0xe5a6ff:coral;
+    if(pass!=2){Path f=path;f.lineTo(997,ty(-72));f.lineTo(58,ty(-72));f.closeSubPath();g.setGradientFill(ColourGradient(col(c).withAlpha(pass?.22f:.13f),0,ty(0),col(c).withAlpha(.015f),0,ty(-48),false));g.fillPath(f);}
     else{Path f=path;f.lineTo(997,ty(0));f.lineTo(58,ty(0));f.closeSubPath();g.setColour(col(c).withAlpha(.18f));g.fillPath(f);}
-    g.setColour(col(c).withAlpha(pass==1?.8f:1.f));g.strokePath(path,PathStrokeType(pass==2?2.f:1.3f));
+    g.setColour(col(c).withAlpha(pass==0?.74f:1.f));g.strokePath(path,PathStrokeType(pass==2?2.f:1.3f));
    }
    float cap=v(b+prism::Range);const float capY=ty(0)+7.2f*std::min(24.f,cap);const bool capped=cap<(scPage?24:25);
    if(capped){g.setColour(col(coral).withAlpha(.8f));for(int k=58;k<990;k+=12)g.drawHorizontalLine(int(capY),k,k+7);}
@@ -458,7 +458,7 @@ struct Panel:AudioProcessorEditor,private Timer{
     if(thresholdDrag||drag==b+Thresh){g.setColour(col(ouro));g.drawEllipse(nx-12,ny-12,24,24,1.3f);}}
    g.restoreState();
    // legendas no alto; o selo do Threshold fica abaixo da linha quando ela encosta no topo, e longe do no da curva
-   txt({62,70,110,18},"Input",lav,13,true,Justification::centredLeft);txt({150,70,80,18},pt("Output"),menta,13,true,Justification::centredLeft);
+   txt({62,70,110,18},"Input",0xa8bde9,13,true,Justification::centredLeft);txt({150,70,80,18},pt("Output"),0xe5a6ff,13,true,Justification::centredLeft);
    const float red=scPage?rack.reduction[slot].load():rack.gr[int(v(Order))].load();
    txt({220,70,240,18},(v(b+Source)?Str("External trigger 3 / 4   "):Str())+pt("Reduction ")+Str(red,1)+" dB",coral,13,true,Justification::centredLeft);
    {const int by=std::clamp(y<124?y+8:y-34,92,410);int bx=nx<300&&curva&&!scPage?std::max(71,int(nx)+24):71;Box badge(bx,by,183,26);
@@ -474,8 +474,8 @@ struct Panel:AudioProcessorEditor,private Timer{
    txt({1058,99,36,16},"IN",tinta,12,true);txt({1100,99,32,16},"GR",tinta,12,true);txt({1138,99,40,16},"OUT",tinta,12,true);
    for(int c=0;c<2;c++){
     const juce::Rectangle<float> ri(1064.f+c*14,118.f,12.f,556.f),ro(1140.f+c*14,118.f,12.f,556.f);
-    A::leds(g,ri,(prisma::auditoria::medidor(ri,inBar[c],false)+60)/66,col(lav));
-    A::leds(g,ro,(prisma::auditoria::medidor(ro,bar[c],false)+60)/66,col(menta),false,mark[c]>-60?(mark[c]+60)/66:-1);}
+    A::leds(g,ri,(prisma::auditoria::medidor(ri,inBar[c],false)+60)/66,col(0xa8bde9));
+    A::leds(g,ro,(prisma::auditoria::medidor(ro,bar[c],false)+60)/66,col(0xe5a6ff),false,mark[c]>-60?(mark[c]+60)/66:-1);}
    A::leds(g,{1102.f,118.f,28.f,556.f},std::min(24.f,red)/24,col(0xff9a2e),true);
    txt({1096,677,40,18},(red>=.05f?"-":"")+Str(std::abs(red),1),coral,12,true);
    // bandeja
@@ -489,13 +489,13 @@ struct Panel:AudioProcessorEditor,private Timer{
    }else{
     const char* presets[]={"Kick > 808","Kick > Melody","808 > Melody","Kick + 808 > Melody","Split 3 / 4","Vocal > Beat"};
     for(int i=0;i<6;i++)abtn({60+i*158,454,152,28},presets[i],-40-i);
-    aknob(100,529,38,b+Thresh,"Threshold");aknob(200,529,38,b+Ratio,"Ratio");aknob(300,529,38,b+Atk,"Attack");
+    aknob(100,529,38,b+Thresh,"Threshold",ink);aknob(200,529,38,b+Ratio,"Ratio",ink);aknob(300,529,38,b+Atk,"Attack",ink);
     aknob(400,529,38,b+Rel,grid?"Release / Sync":"Release",lav);
     for(int k=0;k<2;k++){
      const int lo=b+(k?Freq:Low),hi=b+(k?Q:High),mid=k?cutY:keyY;const bool live=k||v(b+Free);const int tone=k?menta:lav;
-     txt({fpos(20)-4,mid-30,110,18},display(lo),live?tone:tinta,14,true,Justification::centredLeft);
-     txt({fpos(20)+110,mid-30,260,18},k?"TARGET RANGE":live?"TRIGGER":pt("TRIGGER  /  same as target"),ink,13,true);
-     txt({fpos(20000)-106,mid-30,110,18},display(hi),live?tone:tinta,14,true,Justification::centredRight);
+     txt({int(fpos(20))-4,mid-30,110,18},display(lo),live?tone:tinta,14,true,Justification::centredLeft);
+     txt({int(fpos(20))+110,mid-30,260,18},k?"TARGET RANGE":live?"TRIGGER":pt("TRIGGER  /  same as target"),ink,13,true);
+     txt({int(fpos(20000))-106,mid-30,110,18},display(hi),live?tone:tinta,14,true,Justification::centredRight);
      const int x1=int(fpos(v(live?lo:b+Freq))),x2=int(fpos(v(live?hi:b+Q))),a0=int(fpos(20)),a1=int(fpos(20000));
      {prisma::auditoria::Camada faixa;
       rect({a0,mid-11,a1-a0,22},0x1c1428,3);rect({std::min(x1,x2),mid-11,std::max(1,std::abs(x2-x1)),22},k?0x235a4e:live?0x4a2a70:0x2e2540,3);}

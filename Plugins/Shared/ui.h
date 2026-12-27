@@ -40,16 +40,7 @@ inline const Material& material(){
   default:return Material{Colour(0xff1e1a2b),Colour(0xff0d0b14),Colour(0xff1b1727),Colour(0xffdf91ff),0};}}();
  return m;}
 // Azulejo de 512 px com a textura do material, gerado uma vez: superficies pintam com preenchimento em mosaico.
-inline const juce::Image& azulejo(){
- static const juce::Image im=[]{const int n=512;juce::Image a(juce::Image::ARGB,n,n,true);juce::Image::BitmapData d(a,juce::Image::BitmapData::writeOnly);
-  const int tx=material().textura;juce::uint32 s=0x51ed270bu;
-  for(int y=0;y<n;y++){s=s*1664525u+1013904223u;const float row=float((s>>8)&0xffff)/65535.f;float run=0;
-   for(int x=0;x<n;x++){if((x&15)==0){s=s*1664525u+1013904223u;run=float((s>>8)&0xff)/255.f;}
-    float v=tx==1?(row*.25f+run*.25f-.25f)*2.f:(row*.7f+run*.3f-.5f)*2.f;float al=std::abs(v)*(tx==2?.025f:tx==3?.05f:.07f);
-    if(tx==1){const float veio=std::sin(x*.011f+y*.004f+3.f*std::sin(y*.013f))*std::sin(y*.0047f+x*.002f);if(veio>.93f){v=1;al=.07f*(veio-.93f)/.07f+al;}}
-    d.setPixelColour(x,y,(v>0?juce::Colours::white:juce::Colours::black).withAlpha(juce::uint8(juce::jlimit(0.f,255.f,al*255.f))));}}
-  return a;}();
- return im;}
+inline const juce::Image& azulejo(){return analog::satinado();}
 
 // Chassi da familia: cabecalho de metal preto escovado e, abaixo, a chapa do produto com chanfro e quatro parafusos.
 // Nada de parafuso no cabecalho, ao lado da marca (pedido de 24/12/2026). Pintado uma vez por tamanho e escala fisica:
@@ -60,15 +51,33 @@ inline const juce::Image& chassi(int w,int h,int cabeca,float escala){
  im=juce::Image(juce::Image::RGB,std::max(1,juce::roundToInt(w*escala)),std::max(1,juce::roundToInt(h*escala)),false);const auto& m=material();
  {juce::Image::BitmapData d(im,juce::Image::BitmapData::writeOnly);const int W=im.getWidth(),H=im.getHeight(),corte=juce::roundToInt(cabeca*escala);
   juce::uint32 s=0x9e3779b9u;auto sorte=[&]{s=s*1664525u+1013904223u;return float((s>>8)&0xffff)/65535.f-.5f;};
-  const float grao=economico()?0.f:m.textura==2?.55f:m.textura==3?.8f:1.f;float corrida=0;
-  for(int y=0;y<H;y++){const float linha=sorte(),v=float(y-corte)/std::max(1,H-corte);
-   for(int x=0;x<W;x++){if((x&15)==0)corrida=sorte();const float ruido=sorte();
-    if(y<corte){const float l=26-9.f*y/std::max(1,corte)+(linha*7+corrida*4+ruido*4)*grao;const auto c=juce::uint8(juce::jlimit(0.f,255.f,l));d.setPixelColour(x,y,Colour(c,c,juce::uint8(std::min(255,c+2))));continue;}
-    const float u=float(x)/W,t=juce::jlimit(0.f,1.f,.72f*v+.35f*std::abs(u-.42f));const Colour b=m.alto.interpolatedWith(m.baixo,t);
-    float l=(linha*13+corrida*7+ruido*6)*grao;
-    if(m.textura==1&&!economico()){const float X=x/escala,Y=y/escala,z=std::sin(X*.013f+Y*.021f+2.6f*std::sin(Y*.017f+X*.006f)+1.1f*std::sin(X*.05f));const float veio=std::max(0.f,1-std::abs(z)*26)*std::max(0.f,std::sin(X*.007f-Y*.011f+1.f));
-     l=(linha*3+ruido*9)+0*corrida;const auto q=[&](float a,float e){return juce::uint8(juce::jlimit(0.f,255.f,a+l+veio*e));};d.setPixelColour(x,y,Colour(q(b.getRed(),58),q(b.getGreen(),26),q(b.getBlue(),84)));continue;}
-    const auto q=[&](int a){return juce::uint8(juce::jlimit(0.f,255.f,a+l));};d.setPixelColour(x,y,Colour(q(b.getRed()),q(b.getGreen()),q(b.getBlue())));}}}
+  // Luz de estúdio sobre chapa anodizada. O grão tem correlação curta,
+  // sem linhas atravessando a placa nem ruído que se move entre quadros.
+  const bool eco=economico();
+  const float amp=eco?0.f:m.textura==2?2.8f:m.textura==3?6.f:8.f;
+  for(int y=0;y<H;++y){
+   const float v=float(y-corte)/std::max(1,H-corte);
+   const float h=float(y)/std::max(1,corte);
+   float fibra=0,grao=0;
+   for(int x=0;x<W;++x){
+    const float u=float(x)/W;
+    fibra=.88f*fibra+.12f*sorte();grao=.57f*grao+.43f*sorte();
+    const float gr=amp*(.56f*sorte()+.86f*grao+1.3f*fibra);
+    auto faixa=[](float t){const float a=std::max(0.f,1.f-t*t);return a*a;};
+    const float reflexo=faixa((u+.19f*v-.29f)*2.35f);
+    auto byte=[](float z){return juce::uint8(juce::jlimit(0.f,255.f,z+.5f));};
+    if(y<corte){
+     const float l=18.f+8.f*faixa(h*1.65f)+6.f*reflexo-7.f*h+.55f*gr;
+     d.setPixelColour(x,y,Colour(byte(l),byte(l-.6f),byte(l+2.2f)));continue;
+    }
+    const float t=juce::jlimit(0.f,1.f,.09f+.69f*v+.16f*u);
+    const auto b=m.alto.interpolatedWith(m.baixo,t);
+    float l=gr+8*reflexo+3*faixa((u-.94f+.15f*v)*7)-6*(u-.48f)*(u-.48f)
+            -9*faixa(v*14)-6*faixa((1-v)*19);
+    if(m.textura==1)l+=2.5f*faixa((u-.5f+.32f*v)*5);
+    d.setPixelColour(x,y,Colour(byte(b.getRed()+l),byte(b.getGreen()+l),byte(b.getBlue()+l+reflexo)));
+   }
+  }}
  Graphics g(im);g.addTransform(juce::AffineTransform::scale(escala));const float W=float(w),H=float(h),c=float(cabeca);
  if(cabeca>0){g.setColour(juce::Colours::white.withAlpha(.10f));g.fillRect(0.f,0.f,W,1.f);
   g.setGradientFill(ColourGradient(Colour(0xff050406),0,c-3,m.brilho.withAlpha(.55f),0,c+1,false));g.fillRect(0.f,c-3,W,4.f);}

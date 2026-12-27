@@ -142,10 +142,12 @@ struct Panel:AudioProcessorEditor,private Timer{
     const Rect cell(bar.getX(),bar.getY()+8*j,24,6);g.setColour(Colour(0xff342c3b));g.fillRoundedRectangle(cell,1);
     if(cell.getBottom()>y(db)){
      Graphics::ScopedSaveState clip(g);g.reduceClipRegion(cell.withTop(jmax(cell.getY(),y(db))).getSmallestIntegerContainer());
-     const bool alto=db>-.5f;g.setGradientFill(ColourGradient(Colour(alto?0xffffadbc:0xffffaaff),0,cell.getY(),Colour(alto?0xffff3961:0xffc43aff),0,cell.getBottom(),false));g.fillRoundedRectangle(cell,1);
+     const bool alto=j==0 && db>-.5f;
+     const bool aviso=j<3;
+     g.setGradientFill(ColourGradient(Colour(alto?0xffffadbc:aviso?0xffffe6b3:0xffffaaff),0,cell.getY(),Colour(alto?0xffff3961:aviso?0xffeea545:0xffc43aff),0,cell.getBottom(),false));g.fillRoundedRectangle(cell,1);
     }
    }
-   if(hold[channel].v>-48){g.setColour(light);g.fillRect(bar.getX(),y(hold[channel].v)-1,24.f,2.f);}
+   if(hold[channel].v>-48){g.setColour(hold[channel].v>=0?Colour(0xffff4867):light);g.fillRect(bar.getX(),jlimit(bar.getY(),bar.getBottom()-2,y(hold[channel].v)-1),24.f,2.f);}
    label(prisma::ui::dbText(lv[channel]),{x-32,322,64,22},15,print);
   }
   for(int d:{0,-6,-12,-18,-24,-36,-48})label(String(d),{414,111-d*4,40,20},15,print);

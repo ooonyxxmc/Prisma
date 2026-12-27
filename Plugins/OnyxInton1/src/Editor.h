@@ -135,15 +135,27 @@ struct Editor:AudioProcessorEditor,private Timer{
    dial(108,Speed,"SPEED");dial(292,Slide,"TRANSITION");dial(748,Amount,"CORRECTION");dial(932,VDepth,"VIBRATO");
    // reguas com as chaves Link e Vibrato
    auto regua=[&](Box b,Str nome,int id,bool on){A::chip(g,b.toFloat(),false,false);for(int x:{b.getX()+14,b.getRight()-14})A::parafuso(g,float(x),float(b.getCentreY()),4.f);
-    txt({b.getX()+60,b.getY(),130,b.getHeight()},nome,branco,14,Justification::centredRight,.05f);A::chave(g,{float(b.getX()+206),float(b.getY()+5),64.f,float(b.getHeight()-10)},on);buttons.push_back({b,id});};
+    const auto chave=b.withSizeKeepingCentre(64,b.getHeight()-10);
+    txt({b.getX()+22,b.getY(),chave.getX()-b.getX()-34,b.getHeight()},nome,branco,14,Justification::centredRight,.05f);
+    A::chave(g,chave.toFloat(),on);
+    txt({chave.getRight()+13,b.getY(),66,b.getHeight()},on?"ON":"OFF",on?A::cor::led:cinza,12,Justification::centredLeft,.05f);
+    buttons.push_back({b,id});};
    regua({32,306,336,34},"LINK",Link,val(Link));regua({672,306,336,34},"VIBRATO",p.bank(Vib),p.get(Vib));
    // visor: arco de -50 a +50 cents com a correcao de agora, nota de destino, nota cantada e medidores
    A::visor(g,{386,68,268,274});buttons.push_back({{391,73,258,192},-22});
    const float cx=520,cy=232;const bool vivo=n>=0;const float cents=vivo?float(clamp(correction,-50.,50.)):0;
    for(int k=-20;k<=20;k++){const float a=k*.0485f;const bool meio=k==0,aceso=vivo&&(cents>=0?k>=0&&k*2.5f<=cents+1.25f:k<=0&&k*2.5f>=cents-1.25f);
     const juce::Point<float> c(cx,cy);const auto u=c.getPointOnCircumference(meio?120.f:122.f,a),v=c.getPointOnCircumference(meio?146.f:138.f,a);
+    if(k%10==0 && !meio){
+     g.setColour(juce::Colours::white.withAlpha(.68f));
+     g.drawLine({c.getPointOnCircumference(140.f,a),c.getPointOnCircumference(145.f,a)},2.5f);
+    }
     if(aceso){g.setColour(A::cor::led.withAlpha(.28f));g.drawLine({u,v},9.f);}
     g.setColour(meio?Colours::white:aceso?C(0xfff3b4ff):A::cor::led.withAlpha(.42f));g.drawLine({u,v},meio?4.5f:4.f);}
+   if(vivo){
+    const auto pt=juce::Point<float>(cx,cy).getPointOnCircumference(115.f,cents*.0194f);
+    g.setColour(juce::Colour(0xffffcf78));g.fillEllipse(pt.x-3,pt.y-3,6,6);
+   }
    txt({396,172,44,18},"-50",cinza,13);txt({600,172,44,18},"+50",cinza,13);
    {const Str nota=named(t);if(vivo&&t>=0){ColourGradient halo(A::cor::led.withAlpha(.26f),520,162,juce::Colours::transparentBlack,520,250,true);g.setGradientFill(halo);g.fillEllipse(432,74,176,176);}txt({420,122,200,78},nota,vivo&&t>=0?C(0xffeeb0ff):cinza,68);}
    txt({410,202,220,28},(correction>0?"+":"")+Str(correction,1)+" ct",luz,21);
@@ -180,8 +192,11 @@ struct Editor:AudioProcessorEditor,private Timer{
      g.setGradientFill(ColourGradient(agora?C(0xffe9b6ff):C(0xfff6f0e2),0,q.getY(),agora?C(0xffb25ce0):C(0xffe2d8c4),0,q.getBottom(),false));g.fillRoundedRectangle(q,4);
      g.setGradientFill(ColourGradient(juce::Colours::black.withAlpha(.45f),0,q.getY(),juce::Colours::transparentBlack,0,q.getY()+16,false));g.fillRect(q.withHeight(16));
      g.setColour(juce::Colours::white.withAlpha(.65f));g.fillRect(q.getX()+1,q.getY()+4,1.2f,q.getHeight()-10);g.setColour(juce::Colours::black.withAlpha(.22f));g.fillRect(q.getRight()-1.6f,q.getY(),1.6f,q.getHeight()-4);
-     g.setColour(C(0xff9d927f));g.fillRoundedRectangle(q.getX()+1,q.getBottom()-4,q.getWidth()-2,3,1.5f);
+     g.setGradientFill(ColourGradient(C(0x00ffffff),0,q.getBottom()-19,C(0x75ffffff),0,q.getBottom()-4,false));
+     g.fillRoundedRectangle(q.withTrimmedTop(q.getHeight()-19).withTrimmedBottom(4),2);
+     g.setColour(agora?C(0xff652080):C(0xff9d927f));g.fillRoundedRectangle(q.getX()+1,q.getBottom()-4,q.getWidth()-2,3,1.5f);
     }else{
+     g.setColour(juce::Colours::black.withAlpha(.15f));g.fillRoundedRectangle(q.translated(4,4).expanded(1),4);
      g.setColour(juce::Colours::black.withAlpha(.35f));g.fillRoundedRectangle(q.translated(2.5f,3),3);g.setColour(C(0xff050406));g.fillRoundedRectangle(q,3);
      const F topo=q.reduced(3.5f,0).withTrimmedBottom(13);g.setGradientFill(ColourGradient(agora?C(0xffc77aee):C(0xff3b373e),topo.getX(),0,agora?C(0xff6f2b98):C(0xff141216),topo.getRight(),0,false));g.fillRoundedRectangle(topo,2);
      g.setColour(juce::Colours::white.withAlpha(agora?.55f:.22f));g.fillRect(topo.getX()+1,topo.getBottom()-1.5f,topo.getWidth()-2,1.5f);

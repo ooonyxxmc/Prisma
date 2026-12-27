@@ -49,13 +49,19 @@ void drawClip(Graphics& g){
  txt("CURVE",{c.getX(),v.getY()+3,c.getWidth(),solo?24:20},13,grey);
  const bool nova=val(Voicing)>.5f;const float hardness=nova?0.f:val(Hardness)*.01f,ini=nova?th*comeco(mode,val(Hardness)*.01f):th,h=nova?th-ini:room(th,mode);
  g.setColour(prisma::tema::texto.withAlpha(.10f));for(int i=0;i<=6;i++){g.drawVerticalLine(int(x0+cw*i/6),float(c.getY()),yb);g.drawHorizontalLine(int(yb-chh*i/6),x0,x0+cw);}
+ // Referencia linear antes da dobra. A escala horizontal vai ate 1,25.
+ g.setColour(ink.withAlpha(.34f));
+ for(int i=0;i<16;++i){const float t=i/16.f;g.drawLine(x0+.8f*cw*t,yb-chh*t,x0+.8f*cw*(t+.03f),yb-chh*(t+.03f),1.f);}
  Path curve;for(int i=0;i<=144;i++){const float u=i/144.f,z=h>1.e-6f?(dobra(ini+u*1.25f*h,ini,h,mode,knots)-ini)/h:0,px=x0+cw*u,py=yb-chh*z*(1-hardness);if(i==0)curve.startNewSubPath(px,yb);else curve.lineTo(px,py);}
  Path chao(curve);chao.lineTo(x0+cw,yb);chao.closeSubPath();g.setGradientFill(ColourGradient(mint.withAlpha(.30f),0,yb-chh,mint.withAlpha(.03f),0,yb,false));g.fillPath(chao);
  g.setColour(mint.withAlpha(.25f));g.strokePath(curve,PathStrokeType(solo?7.f:5.f));g.setColour(mint.brighter(.3f));g.strokePath(curve,PathStrokeType(solo?2.6f:2.f));
- for(int i=1;i<=3;i++){const float z=h>1.e-6f?(dobra(ini+i*1.25f*h/3,ini,h,mode,knots)-ini)/h:0,d=solo?12.f:10.f;g.setColour(mode==6?gold:ink);g.fillEllipse(x0+cw*i/3-d/2,yb-chh*z*(1-hardness)-d/2,d,d);}
+ for(int i=1;i<=3;i++){const float z=h>1.e-6f?(dobra(ini+i*1.25f*h/3,ini,h,mode,knots)-ini)/h:0,d=solo?12.f:10.f;const float px=x0+cw*i/3,py=yb-chh*z*(1-hardness);
+  g.setColour(Colour(0xff100b18));g.fillEllipse(px-d*.5f-1,py-d*.5f-1,d+2,d+2);
+  g.setColour(mode==6?gold:ink);g.fillEllipse(px-d/2,py-d/2,d,d);
+  if(mode==6)g.drawEllipse(px-d*.5f-3,py-d*.5f-3,d+6,d+6,1.f);}
  const int ry=c.getBottom()+(solo?14:4),meio=c.getWidth()/2;
  txt("REDUCTION",{c.getX(),ry,meio,16},11,grey);txt("CEILING",{c.getX()+meio,ry,meio,16},11,grey);
- txt(String(-db(1-meter.clip.load()),1)+" dB",{c.getX(),ry+16,meio,solo?30:24},solo?19:15,mint.brighter(.45f));
+ txt(String(std::max(0.f,float(-db(1-meter.clip.load()))),1)+" dB",{c.getX(),ry+16,meio,solo?30:24},solo?19:15,mint.brighter(.45f));
  txt(on?String(db(ini+h*(1-hardness)*(mode==6?knots.y[3]:1)),1)+" dB":String("--"),{c.getX()+meio,ry+16,meio,solo?30:24},solo?19:15,ink);
  const auto m=medidorClip();const int hw=m.getWidth()/2;
  txt("IN",{m.getX(),v.getY()+3,hw,solo?22:18},12,grey);txt("CLIP",{m.getX()+hw,v.getY()+3,hw,solo?22:18},12,grey);

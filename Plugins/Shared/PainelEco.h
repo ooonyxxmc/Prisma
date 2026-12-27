@@ -130,9 +130,11 @@ void paint(Graphics& g)override{auto cronometro_=ritmo.mede();
  {// As repeticoes no tempo: lado esquerdo para cima, direito para baixo. So leitura.
   const float x0=v.getX()+14.f,x1=v.getRight()-14.f,y=v.getBottom()-34.f,h=26,span=std::max(left,right)*8.5f;
   const float fl=feedback(left,life,val(Mid)),fr=feedback(right,life,val(Mid));const int rota=int(val(Size));
-  g.setColour(ink.withAlpha(.18f));g.drawHorizontalLine(int(y),x0,x1);
+  g.setColour(ink.withAlpha(.10f));
+  for(int i=1;i<=8;++i)g.drawVerticalLine(int(x0+(x1-x0)*i/8.5f),y-h,y+h);
+  g.setColour(ink.withAlpha(.28f));g.drawHorizontalLine(int(y),x0,x1);
   auto pancada=[&](float t,float a,int lado){if(t>span||a<.01f)return;const float x=x0+(x1-x0)*t/span,k=h*std::sqrt(a);
-   auto barra=juce::Rectangle<float>(x-2,lado<0?y-k:lado>0?y:y-k,4,lado==0?2*k:k);g.setColour(mint.withAlpha(.20f));g.fillRoundedRectangle(barra.expanded(3,2),3);g.setColour((lado>0?gold:mint).brighter(.25f).withAlpha(.35f+.65f*std::sqrt(a)));g.fillRoundedRectangle(barra,2);};
+   auto barra=juce::Rectangle<float>(x-2,lado<0?y-k:lado>0?y:y-k,4,lado==0?2*k:k);g.setColour((lado>0?gold:mint).withAlpha(.20f));g.fillRoundedRectangle(barra.expanded(3,2),3);g.setColour((lado>0?gold:mint).brighter(.25f).withAlpha(.35f+.65f*std::sqrt(a)));g.fillRoundedRectangle(barra,2);};
   g.setColour(ink);g.fillRoundedRectangle(x0-2,y-h,4,2*h,2);
   if(rota==2){float a=1;for(int n=1;n<=16;n++){pancada(n*left,a,0);a*=fl;}}
   else if(rota==1){float a=1,t=0;for(int n=0;n<16;n++){t+=n&1?right:left;pancada(t,a,n&1?1:-1);a*=n&1?fr:fl;}}
@@ -142,6 +144,9 @@ void paint(Graphics& g)override{auto cronometro_=ritmo.mede();
   const float pre=preSec(b,int(val(Pre))),dec=std::max(.05f,rt(b,int(val(Decay)),val(ox::Time))),total=pre+dec*1.08f;
   const float x0=v.getX()+16.f,x1=v.getRight()-16.f,y0=v.getY()+14.f,y1=v.getY()+106.f;auto px=[&](float t){return x0+(x1-x0)*t/total;};
   g.setColour(ink.withAlpha(.08f));for(int k=0;k<5;k++)g.drawHorizontalLine(int(y0+(y1-y0)*k/4),x0,x1);
+  g.setColour(gold.withAlpha(.65f));g.drawVerticalLine(int(px(pre)),y0,y1);
+  g.setColour(gold);g.fillEllipse(px(pre)-3,y1-3,6,6);
+  g.setColour(mint.withAlpha(.7f));g.drawVerticalLine(int(px(pre+dec)),y0,y1);
   for(int camada=5;camada>=0;camada--){const float curto=1-.12f*camada,alto=1-.10f*camada;Path env;env.startNewSubPath(px(pre),y1);
    for(int k=0;k<=80;k++){const float u=k/80.f,q=std::min(1.f,u/.025f);env.lineTo(px(pre+dec*curto*u),y1-(y1-y0)*alto*q*(1-std::pow(u,.55f)));} // cada camada acaba no proprio fim, sem degrau
    Path fill(env);fill.closeSubPath();g.setGradientFill(ColourGradient(mint.withAlpha(.16f),0,y0,mint.withAlpha(.02f),0,y1,false));g.fillPath(fill);

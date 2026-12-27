@@ -145,7 +145,7 @@ struct Panel: AudioProcessorEditor,private Timer{
  put(Bands,n-1);const int s=fx.live.load()->solo;if(s==band)fx.live.load()->solo=-1;else if(s>band)fx.live.load()->solo=s-1;band=std::max(0,band-1);mark=0;}
  // Onde + Banda divide: o ponto clicado na regiao ou, sem ele, o meio. -1 quando nao cabe.
  int splitAt()const{const int a=edge(band),b=edge(band+1);if(count()>=6||b-a<60)return -1;return mark>=a+30&&mark<=b-30?mark:(a+b)/2;}
- R addChip()const{return {jlimit(28,654,(edge(band)+edge(band+1))/2-159),203,150,24};}R dropChip()const{return addChip().translated(156,0).withWidth(162);}
+ R addChip()const{return {jlimit(130,654,(edge(band)+edge(band+1))/2-159),229,150,24};}R dropChip()const{return addChip().translated(156,0).withWidth(162);}
  prisma::ui::Ritmo ritmo;
  void timerCallback()override{
 #ifndef PRISMA_PREVIEW
@@ -235,9 +235,11 @@ band=std::min(band,count()-1);
   prisma::ui::meterBar(g,outMeter().toFloat(),d,outHold.v,mint,false,48);}
  for(int i=0;i<3;i++)tecla(tab(i),modes[i],mode()==i,15);
  A::visor(g,{19.f,71.f,962.f,217.f});
- {Path path;path.startNewSubPath(24,251);for(int i=0;i<=238;i++)path.lineTo(24+i*4,251-mag[i]*119);
- g.setColour(mint);g.strokePath(path,PathStrokeType(1.6f));path.lineTo(976,251);path.closeSubPath();g.setColour(mint.withAlpha(.16f));g.fillPath(path);
- for(int f:{20,50,100,200,500,1000,2000,5000,10000,20000}){int x=at(f);g.setColour(prisma::tema::aro.withAlpha((juce::uint8)0x33));g.drawVerticalLine(x,131,254);const bool end=f==20||f==20000;txt((end?String(20):f>=1000?String(f/1000)+"k":String(f))+(end?f==20?" Hz":" kHz":""),end?R(f==20?26:930,255,44,20):R(x-18,255,36,20),12,end?ink:grey);}}
+ g.setColour(juce::Colour(0x2abfa3db));
+ for(int d=12;d<78;d+=12)g.drawHorizontalLine(132+d*94/78,24,976);
+ {Path path;path.startNewSubPath(24,226);for(int i=0;i<=238;i++)path.lineTo(24+i*4,226-mag[i]*94);
+ g.setColour(mint);g.strokePath(path,PathStrokeType(1.6f));path.lineTo(976,226);path.closeSubPath();g.setGradientFill(ColourGradient(mint.withAlpha(.42f),0,132,mint.withAlpha(.035f),0,226,false));g.fillPath(path);
+ for(int f:{20,50,100,200,500,1000,2000,5000,10000,20000}){int x=at(f);g.setColour(prisma::tema::aro.withAlpha((juce::uint8)(f==100||f==1000||f==10000?0x92:0x48)));g.drawVerticalLine(x,131,254);const bool end=f==20||f==20000;txt((end?String(20):f>=1000?String(f/1000)+"k":String(f))+(end?f==20?" Hz":" kHz":""),end?R(f==20?26:930,255,44,20):R(x-18,255,36,20),12,end?ink:grey);}}
  if(!mode()){
  for(int i=0;i<count();i++){int left=edge(i),w=edge(i+1)-left;
  if(w<=0)continue;
@@ -266,7 +268,7 @@ band=std::min(band,count()-1);
   for(int i=1;i<=n;i++)if(i!=band&&i!=band+1)rotulo(i);}
  String opts[]={String(styles[int(val(id()))])+"  +","Solo",val(id()+On)?"Active":"Bypass","Reset"};
  for(int i=0;i<4;i++){bool sel=i==0||i==1&&fx.live.load()->solo==band||i==2&&val(id()+On);tecla(option(i),opts[i],sel,13);}
- const int cut=splitAt();if(cut>0){g.setColour(mint.withAlpha(.55f));for(int y=131;y<200;y+=9)g.fillRect(cut,y,1,5);}
+ const int cut=splitAt();if(cut>0){g.setColour(mint.withAlpha(.55f));for(int y=131;y<226;y+=9)g.fillRect(cut,y,1,5);}
  const bool more=cut>0,less=count()>1;
  for(auto r:{addChip(),dropChip()}){box(r,dark,5);g.setColour((r==addChip()?more:less)?mint:panel);g.drawRoundedRectangle(r.toFloat().reduced(.5f),5,1);}
  txt(more?"+ Band at "+fmt(Split,hz(cut)):count()>=6?pt("+ Band (max 6)"):pt("+ Band (no room)"),addChip(),13,more?ink:grey);

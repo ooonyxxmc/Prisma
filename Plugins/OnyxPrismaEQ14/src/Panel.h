@@ -279,13 +279,15 @@ struct Panel:AudioProcessorEditor,private Timer{
    abtn({812,12,95,34},"Match EXT",-6);abtn({914,12,166,34},display(PhaseMode)+(v(Exact)>0?" + HF":"")+"  v",PhaseMode,true);abtn({1088,12,88,34},"Delta",Delta,v(Delta));
    A::visor(g,{20.f,94.f,1160.f,630.f});
    for(int c=0;c<(local(Source)?2:1);c++){
-    Path p;p.startNewSubPath(52,690);float sr=rack.fs;
-    for(int k=1;k<1024;k++){double hz=k*sr/2048;if(hz<20||hz>20000)continue;p.lineTo(xx(hz),690-6.2*std::clamp(88+db(spectrum[c][k]),0.,90.));}
-    p.lineTo(1148,690);p.closeSubPath();g.setGradientFill(ColourGradient(col(c?gold:0x9a94a6).withAlpha(.40f),0,140,col(c?gold:0x9a94a6).withAlpha(.04f),0,690,false));g.fillPath(p);
-    g.setColour(col(c?gold:0xa9a3b5).withAlpha(.5f));g.strokePath(p,PathStrokeType(1.2f));
+    Path p;float sr=rack.fs;bool first=true;float lastX=52;
+    for(int k=1;k<1024;k++){double hz=k*sr/2048;if(hz<20||hz>20000)continue;lastX=xx(hz);const float py=690-6.2*std::clamp(88+db(spectrum[c][k]),0.,90.);
+     if(first){p.startNewSubPath(lastX,py);first=false;}else p.lineTo(lastX,py);}
+    if(first)continue;
+    Path under(p);under.lineTo(lastX,690);under.lineTo(xx(std::ceil(20.*2048/sr)*sr/2048),690);under.closeSubPath();g.setGradientFill(ColourGradient(col(c?gold:0x9a94a6).withAlpha(.40f),0,140,col(c?gold:0x9a94a6).withAlpha(.04f),0,690,false));g.fillPath(under);
+    g.setColour(col(c?gold:0xb4b0d8).withAlpha(.68f));g.strokePath(p,PathStrokeType(1.2f));
    }
    for(int f:{20,30,50,70,100,150,200,300,500,700,1000,1500,2000,3000,5000,7000,10000,15000,20000}){
-    int x=xx(f);g.setColour(col(0x233043));g.drawVerticalLine(x,100,690);
+    int x=xx(f);g.setColour(col(f==100||f==1000||f==10000?0x483856:0x282135));g.drawVerticalLine(x,100,690);
     txt({x-24,694,48,22},f>=1000?Str(f/1000.,f==1500?1:0)+"k":Str(f),0xc9bfd6,13,true);}
    // grade fina: frequencias intermediarias e linhas a cada 3 dB
    g.setColour(col(0x1b1528));for(int f:{40,60,80,90,400,600,800,900,4000,6000,8000,9000})g.drawVerticalLine(int(xx(f)),100,690);
@@ -369,6 +371,7 @@ struct Panel:AudioProcessorEditor,private Timer{
      float x=52+k*3.425f,y=yy(std::clamp(totals[c][k]+motion[c][k],-25.,25.));
      if(!k)line.startNewSubPath(x,y);else line.lineTo(x,y);
     }
+    if(c==selected){g.setColour(col(channelColour(c)).withAlpha(.14f));g.strokePath(line,PathStrokeType(6.f));}
     strokeChannel(g,line,c,c==selected?2.8f:2.0f);
    }
    for(int i=0;i<N;i++)if(v(i*Count+On)||(i==s&&!deleted[i])){

@@ -170,7 +170,7 @@ struct Panel:AudioProcessorEditor,private Timer{
    case Pre:t=u("Pre-delay\nEspera antes da cauda, em divisão do tempo. Separa a voz do reverb.");break;case Decay:t=u("Decay\nDuração da cauda em divisão do tempo, até -60 dB.");break;
    case ox::Time:t=u("Decay scale\nAjuste fino da duração em relação à divisão escolhida.");break;
    case Amount:t=u("Amount\nQuanto da cauda entra. Abaixo de 100 também passa a voz direta.");break;
-   case Low:t=u("Low\nGrave da cauda, em dB. Age abaixo de 300 Hz: limpa o grave sem afinar a voz.");break;case Mid:t=u("Mid\nMédios da cauda, em dB.");break;case High:t=u("High\nAgudo da cauda, em dB.");break;
+   case Low:t=u("Low\nAjusta o grave da cauda em dB. Frequência de referência de ")+fmt(LowHz,val(LowHz))+".";break;case Mid:t=u("Mid\nMédios da cauda, em dB.");break;case High:t=u("High\nAgudo da cauda, em dB.");break;
    case Comp:t=u("Comp\nCompressão da cauda: deixa o reverb mais constante.");break;case Duck:t=u("Duck\nAbaixa o reverb enquanto a voz canta e solta nas pausas.");break;
    case Width:t=u("Width\nLargura estéreo da cauda: 0 mono, 100 normal, acima disso mais largo.");break;
    case Phaser:t=u("Phaser\nMovimento na cauda.");break;case Rate:t=u("Rate\nVelocidade do phaser.");break;

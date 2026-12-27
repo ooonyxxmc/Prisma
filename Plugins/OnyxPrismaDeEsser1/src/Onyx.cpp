@@ -78,29 +78,33 @@ struct Panel:AudioProcessorEditor,private Timer{
   if(i==High)x=std::max(x,float(faixaAlta(low(),0)));
   put(i,x);}
  void finish(bool accept){int i=edit;if(i<0)return;edit=-1;auto s=field.getText().replaceCharacter(',','.');field.setVisible(false);if(accept&&s.containsAnyOf("0123456789"))change(i,s.getFloatValue());}
- void number(int i,R r){edit=i;field.setBounds(r);field.setText(i==Low?String(int(std::lround(low()))):i==High?String(int(val(i))):String(val(i),1));field.setVisible(true);field.grabKeyboardFocus();field.selectAll();}
+ void number(int i,R r){edit=i;field.setBounds(r);field.setText(i==Low?String(int(std::lround(low()))):i==High?String(int(std::lround(val(i)))):String(val(i),1));field.setVisible(true);field.grabKeyboardFocus();field.selectAll();}
  // Geometria: knobs a esquerda, historico grande com o Threshold, espectro com a faixa embaixo e medidores a direita.
  static constexpr int KX=126,KR=56;
  R knobBox(int i)const{return {KX-KR,(i==Threshold?154:344)-KR,2*KR,2*KR};}
  R valueBox(int i)const{
-  if(i==Low||i==High)return {i==Low?532:704,275,100,24};
+  if(i==Low||i==High)return {i==Low?546:704,221,100,24};
   return {KX-62,i==Threshold?212:402,124,30};}
  R nameBox(int i)const{return {KX-80,i==Threshold?70:260,160,26};}
- R historyBox()const{return {250,70,574,192};}
- R historyPlot()const{return {294,82,518,168};}
- R bandBox()const{return {250,266,574,118};}
- R bandPlot()const{return {294,302,518,58};}
+ R historyBox()const{return {250,70,574,138};}
+ R historyPlot()const{return {294,82,518,114};}
+ R bandBox()const{return {250,212,574,172};}
+ R bandPlot()const{return {294,248,518,112};}
  R meterFrame()const{return {830,70,114,314};}
  R grMeter()const{return {844,104,24,240};}
  R outMeter(int c)const{return {888+24*c,104,18,240};}
  R buttonBox(int i)const{return i==Mode?R(250,392,236,40):i==Listen?R(516,392,206,40):R(738,392,206,40);}
- R voiceBox(int k)const{return {k?416:344,272,k?86:68,26};} // Vocal, Allround
+ R voiceBox(int k)const{return {k?416:344,218,k?86:68,26};} // Vocal, Allround
  R presetBox()const{return {562,9,232,38};}
  R abBox(int k)const{return {818+55*k,9,44,38};}
  // Log frequency axis; parameter limits remain in Engine.h.
  float freqAt(float x)const{auto p=bandPlot();return 20.f*std::pow(1000.f,jlimit(0.f,1.f,(x-p.getX())/p.getWidth()));}
  int freqX(float f)const{auto p=bandPlot();return p.getX()+int(std::lround(p.getWidth()*std::log(jlimit(20.f,20000.f,f)/20.f)/std::log(1000.f)));}
  float hiShown()const{return float(faixaAlta(low(),val(High)));}
+ float detectorHigh()const{
+  const auto sr=fx.getSampleRate();
+  return sr>0?std::min(hiShown(),float(.45*sr)):hiShown();
+ }
  R handle(int i)const{const auto p=bandPlot();const int x=freqX(i==Low?low():hiShown());return {x-7,p.getY(),14,p.getHeight()};}
  // Historico: nivel da faixa em dBFS, de -60 a 0
  float levelY(float db)const{const auto p=historyPlot();return p.getBottom()-p.getHeight()*jlimit(0.f,1.f,(db+60)/60);}
@@ -129,7 +133,7 @@ struct Panel:AudioProcessorEditor,private Timer{
    case deesser::Range:return u("Range\nRedução máxima. Cresce aos poucos do Threshold até este valor.");
    case Low:return u("Low\nInício da faixa do detector, de 20 Hz a 16 kHz. Arraste a alça esquerda no gráfico.");
    case LowExt:return u("Low extend\nLeva o Low abaixo de 2 kHz, em oitavas, até 20 Hz. No painel, é a mesma alça do Low.");
-   case High:return u("High\nFim da faixa do detector, pelo menos meia oitava acima de Low. Arraste a alça direita.");
+   case High:return u("High\nValor ajustado de ")+fmt(High,val(High))+u(". Corte do detector em ")+fmt(High,detectorHigh())+u(", considerando a largura mínima e a taxa de amostragem.");
    case Mode:return u("Split / Wide\nSplit reduz os agudos com uma curva suave; Wide reduz o sinal inteiro, como um compressor.");
    case Voicing:return u("Voicing\n2.2 é a lei atual. Legacy é a dos projetos salvos antes da 2.2.");
    case Voice:return u("Vocal / Allround\nVocal só reage quando o agudo domina, como num S, e deixa a vogal passar. Allround reage a qualquer som da faixa: pratos, guitarra, mix.");
@@ -182,17 +186,22 @@ struct Panel:AudioProcessorEditor,private Timer{
   g.setColour(Colour(0xffffe2ff).withAlpha(.30f));g.fillPath(red);g.setColour(white);g.strokePath(red,PathStrokeType(1.2f));}
   const float ty=levelY(val(Threshold));
   g.setColour(gold);g.fillRect(float(p.getX()),ty-1,float(p.getWidth()),2.f);
-  {const R tag(p.getRight()-98,int(ty)+(ty<p.getCentreY()?4:-20),94,16);g.setColour(Colour(0xe0120c16));g.fillRoundedRectangle(tag.toFloat(),3);label("THRESHOLD",tag,12,gold);}
+  {const R tag(p.getX()+4,int(ty)+(ty<p.getCentreY()?4:-20),94,16);g.setColour(Colour(0xe0120c16));g.fillRoundedRectangle(tag.toFloat(),3);label("THRESHOLD",tag,12,gold);}
   // Espectro: a faixa entre as duas alcas e a que o detector escuta
-  label("DETECTOR",{262,277,78,20},13,white,Justification::centredLeft);
+  label("DETECTOR",{262,223,78,20},13,white,Justification::centredLeft);
   if(val(Voicing)>.5f)for(int k=0;k<2;k++)prisma::ui::tecla(g,voiceBox(k),k?"ALLROUND":"VOCAL",(val(Voice)>.5f)==(k==1),12);
-  label("LOW",{504,277,30,20},13,dim);label("HIGH",{656,277,46,20},13,dim);
-  for(int i:{Low,High}){A::rebaixo(g,valueBox(i).toFloat(),5);prisma::auditoria::superficie(g,valueBox(i).toFloat());label(fmt(i,i==Low?low():hiShown()),valueBox(i),14,lilac);}
+  label("LOW",{508,223,34,20},13,dim);label("HIGH",{652,223,46,20},13,dim);
+  for(int i:{Low,High}){A::rebaixo(g,valueBox(i).toFloat(),5);prisma::auditoria::superficie(g,valueBox(i).toFloat());label(fmt(i,i==Low?low():val(High)),valueBox(i),14,lilac);}
   p=bandPlot();
+  for(int d=0;d>=-72;d-=24){
+   const int y=p.getY()-d*p.getHeight()/72;
+   g.setColour(Colour(0xff36243d));g.drawHorizontalLine(y,float(p.getX()),float(p.getRight()));
+   label(String(d),{258,jlimit(p.getY()-2,p.getBottom()-12,y-7),31,14},12,dim);
+  }
   for(int f:{20,50,100,200,500,1000,2000,5000,10000,20000}){
    const int x=freqX(float(f));g.setColour(Colour(0xff36243d));g.drawVerticalLine(x,float(p.getY()),float(p.getBottom()));
    label(f>=1000?String(f/1000)+"k":String(f),{jmin(x-16,p.getRight()-26),361,32,16},12,dim);}
-  const int a=freqX(low()),b=freqX(hiShown());
+  const int a=freqX(low()),b=jmax(a,freqX(detectorHigh()));
   rampa({float(a),float(p.getY()),float(b-a),float(p.getHeight())},Colour(0xff5c2174),Colour(0xff2a1039),0);
   {
    Graphics::ScopedSaveState clip(g);g.reduceClipRegion(p);
@@ -253,8 +262,13 @@ struct Panel:AudioProcessorEditor,private Timer{
  void mouseDrag(const MouseEvent& e)override{if(drag<0)return;const auto q=e.position;
   if(drag==Low||drag==High){change(drag,freqAt(q.x));return;}
   if(drag==100){// move a faixa inteira, mantendo a largura em oitavas
-   const float k=freqAt(float(freqX(start)+e.getDistanceFromDragStartX()))/start;const float lo=jlimit(20.f,std::min(spec[Low].hi,spec[High].hi*start/startOther),start*k);
-   put(High,lo*startOther/start);change(Low,lo);return;}
+   // Deslocamento logarítmico comum às duas alças, sem comprimir a faixa nos limites.
+   const float k=std::pow(1000.f,float(e.getDistanceFromDragStartX())/bandPlot().getWidth());
+   const float lower=std::min(1.f,std::max(20.f/start,spec[High].lo/startOther));
+   const float upper=std::max(1.f,std::min(spec[Low].hi/start,spec[High].hi/startOther));
+   const float factor=jlimit(lower,upper,k);
+   if(factor==1.f && low()==start && hiShown()==startOther)return;
+   put(High,startOther*factor);change(Low,start*factor);return;}
   if(drag==Threshold+200){put(Threshold,levelAt(q.y));return;}
   const float d=e.getDistanceFromDragStartY()/(e.mods.isShiftDown()?1100.f:235.f);
   change(drag,fx.par[drag]->convertFrom0to1(jlimit(0.f,1.f,start-d)));}

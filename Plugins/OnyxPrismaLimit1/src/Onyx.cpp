@@ -221,17 +221,17 @@ struct Board:Component,private Timer{
  prisma::ui::topo(g,presetBtn(),presets.current,abBtn(0),abBtn(1),ab.onB);
  int left=opened?385:18,offset=left-18;
  prisma::analog::moldura(g,Rect(left+5,66,860-offset,GH-10).toFloat(),9);
- label("IN",{31+offset,66,32,21},13,grey);label("OUT",{75+offset,66,42,21},13,mint);label("REDUCTION",{130+offset,66,95,21},13,red);
+ label("IN",{31+offset,66,32,21},13,Colour(0xffadccff));label("OUT",{75+offset,66,42,21},13,mint);label("REDUCTION",{130+offset,66,95,21},13,red);
  if(!opened)label(ticks?status:edit>=0?"Enter salva     /     Esc cancela     /     Apague o texto para remover":"Clique para marcar   /   Arraste a linha",{225,66,400,21},14,grey,false,Justification::centredRight);
  label("dBFS",{775,66,55,21},13,grey);
  for(int i=0;i<=48;i++){int yy=Y0+PX*i;
  g.setColour(i%6==0?prisma::tema::neutro(0xff2c393f):prisma::tema::neutro(0xff162125));g.drawHorizontalLine(yy,30+offset,880);
- label(String(-i),{774,yy-5,42,11},12.5f,i%3?grey:ink,i%3==0);}
+ if(i%3==0)label(String(-i),{774,yy-8,42,16},13.f,i%6?grey:ink,i%6==0);}
  if(!frozen){int p=meter.head.load();for(int i=0;i<800;i++){auto& t=meter.bars[(p+i)%800];a[i]=t.in.load();b[i]=t.out.load();gr[i]=t.gr.load();}}
  Graphics::ScopedSaveState scope(g);
  for(int i=offset;i<740;i++){int j=i+60;float x=30+i;
- g.setColour(prisma::tema::neutro(0xff475259));g.drawVerticalLine(int(x),y(a[j]),float(Y1));
- g.setGradientFill(ColourGradient(prisma::tema::ativo,0,106,prisma::tema::ativo.withAlpha(.12f),0,float(Y1),false));g.drawVerticalLine(int(x),y(b[j]),float(Y1));
+ g.setColour(Colour(0xff586780));g.drawVerticalLine(int(x),y(a[j]),float(Y1));
+ g.setGradientFill(ColourGradient(prisma::tema::ativo.withAlpha(.82f),0,float(Y0),prisma::tema::ativo.withAlpha(.08f),0,float(Y1),false));g.drawVerticalLine(int(x),y(b[j]),float(Y1));
  if(b[j]>.004f){g.setColour(mint);g.fillRect(x,y(b[j]),1.f,1.5f);}
  if(gr[j]>.001f){float v=y(1-gr[j]);g.setColour(red.withAlpha(.25f));g.drawVerticalLine(int(x),float(Y0),v);g.setColour(red);g.fillRect(x,v,1.f,2.f);}
  }
@@ -248,7 +248,7 @@ struct Board:Component,private Timer{
  const char* labs[]={"M   /   400 ms","S   /   3 s","INTEGRATED   /   LUFS-I","MAX   /   dBTP","LIMIT   /   dB","CLIP   /   dB"};
  for(int k=0;k<6;k++){int yy=108+(k==2?0:k<2?k+1:k)*88;
  if(k==2)prisma::analog::rebaixo(g,Rect(912,yy-5,179,86).toFloat(),7,true);
- label(labs[k],{907,yy,189,21},15,grey);label(number(readings[k]),{906,yy+19,191,46},36,k<3?mint:k==3?(readings[k]>val(Ceil)+.02f?red:ink):k==4?red:gold);
+ label(labs[k],{907,yy,189,21},15,grey);label(number(k>=4?std::max(0.f,readings[k]):readings[k]),{906,yy+19,191,46},36,k<3?mint:k==3?(readings[k]>val(Ceil)+.02f?red:ink):k==4?red:gold);
  if(k<3)label("LUFS",{910,yy+64,184,15},12,grey);}
  for(int id:{Style,TP,More,Pure}){const bool live=id!=Style&&val(id)>.5f;
   prisma::ui::tecla(g,control(id),id==Style?String("STYLE   ")+String(styles[int(val(id))]):id==TP?"TRUE PEAK":id==More?"MORE VOLUME":"PURE",live,14);}
